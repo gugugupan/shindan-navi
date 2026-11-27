@@ -59,6 +59,10 @@ h1 .y{font-family:var(--mono);font-size:.42em;color:var(--muted);vertical-align:
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0 / .12)}
 .count{color:var(--muted);font-size:13px;margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .count b{font-family:var(--mono);color:var(--ink)}
+/* マイカレンダー: the filters come from a logged-in account's setting (src/corner.html window.snPersonal); as the home pill */
+.mytag{flex:none;font-size:11px;font-weight:700;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.mynote{font-size:12px;color:var(--muted)}
+.mynote:empty{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:40vh;overflow-y:auto;padding-top:10px;border-top:1px solid var(--line)}
 /* Event games carry a fixed light/dark colour pair inline (--gl/--gd, palette in CLAUDE.md); release titles only a hue (--h). */
 [style*="--gl"]{--g:var(--gl);--gt:color-mix(in oklab,var(--gl) 65%,#000);--gtint:color-mix(in oklab,var(--gl) 12%,var(--surface))}
@@ -595,6 +599,7 @@ tbody tr.starred td.nm{font-weight:700}
           <option value="packN:-1">価格が高い順</option>
           <option value="game:1">タイトル順</option>
         </select>
+        <span class="mytag" id="myTag" hidden>マイカレンダー</span><span class="mynote" id="myNote"></span>
         <span class="count" id="count"></span>
       </div>
       <div class="chips" id="chips" role="group" aria-label="タイトルで絞り込み"></div>
@@ -640,6 +645,8 @@ tbody tr.starred td.nm{font-weight:700}
 const DATA = /*DATA*/;
 const OFFICIAL = /*OFFICIAL*/;
 const PAGE = /*PAGE*/null;
+// registry code -> title label (data/games.json; LOGIN builds): what a logged-in account's マイカレンダー can name
+const REG_LABELS = /*REGLABELS*/{};
 /*GICON*/
 const DOW = ['日','月','火','水','木','金','土'];
 const keyOf = dt => dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
@@ -685,6 +692,15 @@ const state = {
 };
 
 const track = (name, params) => { try { if (window.gtag) window.gtag('event', name, params || {}); } catch (e) {} };
+// マイカレンダー (LOGIN builds): a logged-in account's setting, in memory only (src/corner.html window.snPersonal,
+// "sn:personal"). With one, the title chips (not on hubs) and a hub's event location start from it instead of the saved
+// ones (tcg.sel / tcg.ev.filters, ignored and left untouched); changes here last this visit only and are never saved,
+// synced or sent to analytics with their values. myPick: the account (user id + setting) the shown choice came from.
+const PS = window.snPersonal;
+const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
+const myKey = () => { const c=myCal(); return c ? (window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c) : ''; };
+// the titles: personal = the chips came from it; noRel = none of its titles is on this page (all shown, with a note)
+const my = {key:'', personal:false, noRel:false};
 const starKey = d => d.id;
 // favourites used to be stored as "date|name"; map those to ids once, keep anything unknown as is
 const stars = new Set(store.get('tcg.stars',[]).map(k=>{
@@ -745,7 +761,25 @@ function filtered(){
 
 // The calendar, and every view of a month page, show one month: chip counts and the N 件 count are that month's.
 const monthScoped = () => state.view==='cal' || !!(PAGE&&PAGE.month);
+function renderMy(){
+  const t=document.getElementById('myTag'), n=document.getElementById('myNote');
+  t.hidden=!my.personal; n.textContent=my.personal&&my.noRel?'選んだタイトルの発売予定はありません（すべて表示）':'';
+}
+// the account's setting arrived, changed or went (logout, another account): the chips start over from it, or from the
+// saved ones without it (the visit's own changes belong to the previous state and go too)
+function applyMy(){
+  if(HUB||(PAGE&&PAGE.game)) return;
+  const k=myKey(); if(k===my.key) return;
+  const c=myCal(); my.key=k;
+  if(c){
+    const labels=c.games.map(x=>REG_LABELS[x]).filter(Boolean);
+    const on=labels.filter(g=>counts[g]);
+    state.sel=new Set(on); my.personal=true; my.noRel=labels.length>0&&!on.length;
+  } else { state.sel=new Set(store.get('tcg.sel',[]).filter(g=>counts[g])); my.personal=false; my.noRel=false; }
+  render();
+}
 function renderChips(){
+  renderMy();
   const el=document.getElementById('chips');
   if(HUB){ el.innerHTML=`<button class="chip starchip" aria-pressed="${state.starOnly}" data-star="1">★ お気に入り <em>${stars.size}</em></button>`; return; }
   const shown = state.chipsOpen ? chipOrder : chipOrder.filter(g=>DEFAULT_CHIPS.includes(g)||state.sel.has(g));
@@ -764,7 +798,11 @@ document.getElementById('chips').addEventListener('click',e=>{
   const g=b.dataset.g;
   if(b.dataset.star){ state.starOnly=!state.starOnly; store.set('tcg.starOnly',state.starOnly); track('filter_favorites',{on:state.starOnly}); render(); return; }
   if(!g){ state.sel.clear(); state.starOnly=false; store.set('tcg.starOnly',false); } else state.sel.has(g)?state.sel.delete(g):state.sel.add(g);
-  store.set('tcg.sel',[...state.sel]); if(g) track('filter_game',{game:g, on:state.sel.has(g)}); render();
+  my.personal=false; my.noRel=false;
+  // マイカレンダー: this visit only, no title in analytics
+  if(myCal()) { if(g) track('filter_game',{}); }
+  else { store.set('tcg.sel',[...state.sel]); if(g) track('filter_game',{game:g, on:state.sel.has(g)}); }
+  render();
 });
 
 function pkBtn(d){
@@ -1209,6 +1247,9 @@ const EVH = HUB&&PAGE.eventsApi&&window.snLoc || null;
 const EV_KEY = 'tcg.ev.filters';
 const savedPref = () => { const s=store.get(EV_KEY,null); return (s&&typeof s.pref==='string'?s.pref.split(',').filter(EVH.isLoc)[0]:'')||''; };
 let evPref=EVH?savedPref():'', evGuess=false;
+// マイカレンダー: its location (else the guess; the saved one is ignored); evMine = the shown one is it; evVisit = picked
+// on this page while the account has a setting (this visit only)
+let evMine=false, evVisit='', evKey='';
 const EVD={}; // `${pref}|${YYYY-MM}` -> 'loading' | 'error' | {date: {n, types}}
 const evOn = k => { if(!EVH||!evPref) return null; const m=EVD[evPref+'|'+k.slice(0,7)]; return m&&typeof m==='object'&&m[k]||null; };
 const evMonthLoaded = k => { const m=EVD[evPref+'|'+k.slice(0,7)]; return !!m&&typeof m==='object'; };
@@ -1246,7 +1287,8 @@ function evShort(x){
   const top=named.length<=3&&!rest?named:named.slice(0,2), r=x.n-top.reduce((t,[,n])=>t+n,0);
   return r?[...top,['ほか',r]]:top;
 }
-const evDayLink = k => '/events/?'+new URLSearchParams({game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
+// (with a マイカレンダー the link carries no location: nothing of the setting goes into a URL)
+const evDayLink = k => '/events/?'+new URLSearchParams(myCal()?{game:HUB.code,range:'custom',from:k,to:k}:{game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
 function evPart(k){
   if(!EVH||!evPref||!evMonthLoaded(k)) return '';
   const x=evOn(k), loc=esc(EVH.locName(evPref)+(evGuess?'（推定）':''));
@@ -1259,33 +1301,38 @@ function renderLoc(){
   const el=document.getElementById('locLine');
   if(!EVH){ el.hidden=true; return; }
   const name=evPref?EVH.locName(evPref)+(evGuess?'（推定）':''):'';
-  el.innerHTML=evPref
+  el.innerHTML=(evMine?'<span class="mytag">マイカレンダー</span>':'')+(evPref
     ? `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog" aria-label="イベントの地域: ${esc(name)}（変更）">📍${esc(name)}<small>変更</small></button><span>の${esc(HUB.short)}イベント数を日ごとに表示</span>`
-    : `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog">📍地域を選ぶ</button><span>選ぶと日ごとのイベント数を表示します</span>`;
+    : `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog">📍地域を選ぶ</button><span>選ぶと日ごとのイベント数を表示します</span>`);
   el.hidden=false;
 }
 if(EVH){
   document.getElementById('locLine').addEventListener('click',e=>{
     if(!e.target.closest('#hubLoc')) return;
     EVH.open({current:()=>evGuess?'':evPref, onPick:c=>{
-      const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{};
-      o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed();
-      evPref=c; evGuess=false; locChanged();
+      if(myCal()) evVisit=c;
+      else { const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{}; o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed(); }
+      evPref=c; evGuess=false; evMine=false; locChanged();
       document.getElementById('hubLoc').focus();
     }});
   });
   // the IP guess, asked once and only while nothing is saved
   let geo=null;
   const guess=()=>geo||(geo=fetch(`${PAGE.eventsApi}/geo`,{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(j=>j&&EVH.PREF[j.region_code]?j.region_code:'',()=>''));
-  // the location from the saved filters, else the guess; re-run when they change (account sync, another tab)
+  // the location from the saved filters (マイカレンダー: its own, or this visit's pick), else the guess; re-run when
+  // they change (account sync, another tab, the account's setting)
+  const chosen = () => { const c=myCal(); return c ? evVisit||(c.location&&EVH.isLoc(c.location)?c.location:'') : savedPref(); };
   async function syncLoc(){
-    const p=savedPref();
-    if(p){ if(p!==evPref||evGuess){ evPref=p; evGuess=false; locChanged(); } return; }
+    const k=myKey(); if(k!==evKey){ evKey=k; evVisit=''; }
+    const p=chosen(), mine=!!myCal()&&!evVisit&&!!p;
+    if(p){ if(p!==evPref||evGuess||mine!==evMine){ evPref=p; evGuess=false; evMine=mine; locChanged(); } return; }
+    if(evMine){ evMine=false; locChanged(); }
     if(evPref&&!evGuess){ evPref=''; locChanged(); }
     const g=await guess();
-    if(!savedPref()&&g&&(g!==evPref||!evGuess)){ evPref=g; evGuess=true; locChanged(); }
+    if(!chosen()&&g&&(g!==evPref||!evGuess)){ evPref=g; evGuess=true; locChanged(); }
   }
   document.addEventListener('sn:prefs',syncLoc);
+  if(PS){ document.addEventListener('sn:personal',syncLoc); document.addEventListener('sn:user',syncLoc); }
   window.addEventListener('storage',e=>{ if(e.key===EV_KEY||e.key===null) syncLoc(); });
   renderLoc();
   syncLoc();
@@ -1313,6 +1360,7 @@ const deepDay=deep&&deep[1]==='d'&&/^\d{4}-\d{2}-\d{2}$/.test(deep[2])?deep[2]:n
 const deepMonth=deepItems.length?deepItems[0].date.slice(0,7):deepDay&&deepDay.slice(0,7);
 if(deepMonth&&months.includes(deepMonth)) state.month=deepMonth;
 render();
+if(PS){ document.addEventListener('sn:personal',applyMy); document.addEventListener('sn:user',applyMy); applyMy(); }
 if(deep){
   history.replaceState(history.state,'',location.pathname+location.search);
   if(HUB&&deepDay) openDay(deepDay);

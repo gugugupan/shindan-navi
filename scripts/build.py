@@ -431,6 +431,8 @@ def render(pg):
 <style>:root{{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}}body{{margin:0;font:14px system-ui}}img{{max-width:100%}}[hidden]{{display:none!important}}</style>
 """
     page=flags(template).replace('/*PAGE*/null',json.dumps(pg['js'],ensure_ascii=False) if pg['js'] else 'null')
+    # code -> label of every registry title, for a logged-in account's マイカレンダー (LOGIN builds only)
+    page=page.replace('/*REGLABELS*/{}',js({g['code']:g['label'] for g in REG}) if LOGIN_ENABLED else '{}')
     crumbs=''
     if pg['crumbs']:
         crumbs='<nav class="crumbs" aria-label="パンくず">'+' › '.join(f'<a href="{h}">{esc(n)}</a>' if h else f'<span aria-current="page">{esc(n)}</span>' for n,h in pg['crumbs'])+'</nav>'
@@ -515,15 +517,17 @@ PRIVACY_EFFECTIVE_VOICES_D1='2026-11-22'
 # PERSONAL: the revision that adds the home page's マイカレンダー (an account setting); published with LOGIN. Set it to the
 # day that code goes live.
 PRIVACY_EFFECTIVE_PERSONAL='2026-11-26'
+# PERSONAL_PAGES: マイカレンダー also sets the first filters of /releases/, /events/, /voices/ and the hubs; with LOGIN
+PRIVACY_EFFECTIVE_PERSONAL_PAGES='2026-11-27'
 if LOGIN_ENABLED and not PRIVACY_EFFECTIVE_LOGIN:
     sys.exit('LOGIN_ENABLED=1 needs PRIVACY_EFFECTIVE_LOGIN in scripts/build.py: set it to the date login goes live (YYYY-MM-DD)')
-if LOGIN_ENABLED and not PRIVACY_EFFECTIVE_PERSONAL:
-    sys.exit('LOGIN_ENABLED=1 needs PRIVACY_EFFECTIVE_PERSONAL in scripts/build.py: set it to the date マイカレンダー goes live (YYYY-MM-DD)')
+if LOGIN_ENABLED and not (PRIVACY_EFFECTIVE_PERSONAL and PRIVACY_EFFECTIVE_PERSONAL_PAGES):
+    sys.exit('LOGIN_ENABLED=1 needs PRIVACY_EFFECTIVE_PERSONAL and PRIVACY_EFFECTIVE_PERSONAL_PAGES in scripts/build.py: set them to the dates those revisions go live (YYYY-MM-DD)')
 if FEEDBACK_ENABLED and not PRIVACY_EFFECTIVE_FEEDBACK:
     sys.exit('FEEDBACK_ENABLED=1 needs PRIVACY_EFFECTIVE_FEEDBACK in scripts/build.py: set it to the date the feedback form goes live (YYYY-MM-DD)')
 if VOICES_ENABLED and not PRIVACY_EFFECTIVE_VOICES:
     sys.exit('VOICES_ENABLED=1 needs PRIVACY_EFFECTIVE_VOICES in scripts/build.py: set it to the date /voices/ goes live (YYYY-MM-DD)')
-PRIVACY_REVISIONS=[d for d,on in ((PRIVACY_EFFECTIVE_LOGIN,LOGIN_ENABLED),(PRIVACY_EFFECTIVE_PERSONAL,LOGIN_ENABLED),(PRIVACY_EFFECTIVE_FEEDBACK,FEEDBACK_ENABLED),(PRIVACY_EFFECTIVE_VOICES,VOICES_ENABLED),(PRIVACY_EFFECTIVE_VOICES_D1,VOICES_ENABLED)) if on]
+PRIVACY_REVISIONS=[d for d,on in ((PRIVACY_EFFECTIVE_LOGIN,LOGIN_ENABLED),(PRIVACY_EFFECTIVE_PERSONAL,LOGIN_ENABLED),(PRIVACY_EFFECTIVE_PERSONAL_PAGES,LOGIN_ENABLED),(PRIVACY_EFFECTIVE_FEEDBACK,FEEDBACK_ENABLED),(PRIVACY_EFFECTIVE_VOICES,VOICES_ENABLED),(PRIVACY_EFFECTIVE_VOICES_D1,VOICES_ENABLED)) if on]
 PRIVACY_LASTMOD=max(PRIVACY_REVISIONS,default=PRIVACY_EFFECTIVE_BASE)
 PRIVACY_PAGE=dict(path='/privacy/',og='home',h1='プライバシーポリシー',lead='',js=None,
     desc='トレカカレンダーのプライバシーポリシー。アクセス解析（Google アナリティクス）、ブラウザに保存する設定、Cookie、外部サービスへの送信などについて説明します。')
@@ -543,7 +547,7 @@ def render_privacy():
     src=src.replace('<!--EFFECTIVE-->',day(PRIVACY_EFFECTIVE_BASE))
     assert src.count('<!--REVISED-->')==1
     src=src.replace('<!--REVISED-->',f'（最終改定日：{day(PRIVACY_LASTMOD)}）' if PRIVACY_REVISIONS else '')
-    if LOGIN_ENABLED: src=src.replace('<!--REVISED_LOGIN-->',day(PRIVACY_EFFECTIVE_LOGIN)).replace('<!--REVISED_PERSONAL-->',day(PRIVACY_EFFECTIVE_PERSONAL))
+    if LOGIN_ENABLED: src=src.replace('<!--REVISED_LOGIN-->',day(PRIVACY_EFFECTIVE_LOGIN)).replace('<!--REVISED_PERSONAL-->',day(PRIVACY_EFFECTIVE_PERSONAL)).replace('<!--REVISED_PERSONAL_PAGES-->',day(PRIVACY_EFFECTIVE_PERSONAL_PAGES))
     if FEEDBACK_ENABLED: src=src.replace('<!--REVISED_FEEDBACK-->',day(PRIVACY_EFFECTIVE_FEEDBACK))
     if VOICES_ENABLED: src=src.replace('<!--REVISED_VOICES-->',day(PRIVACY_EFFECTIVE_VOICES)).replace('<!--REVISED_VOICES_D1-->',day(PRIVACY_EFFECTIVE_VOICES_D1))
     assert '<!--REVISED' not in src

@@ -180,7 +180,7 @@
       <button class="filterbtn" id="filterBtn" aria-expanded="false" aria-controls="filters" aria-label="絞り込み"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span>絞り込み</span><em id="filterBadge" hidden></em></button>
     </div>
     <div class="filters" id="filters">
-      <div class="row"><span class="count" id="count" aria-live="polite"></span></div>
+      <div class="row"><span class="mytag" id="myTag" hidden>マイカレンダー</span><span class="mynote" id="myNote"></span><span class="count" id="count" aria-live="polite"></span></div>
       <div class="chips" id="games" role="group" aria-label="タイトルで絞り込み"></div>
       <div class="frow" id="frow" role="group" aria-label="反応で絞り込み"></div>
     </div>
@@ -266,30 +266,44 @@ const homeMonth = () => dataMonths.includes(monthOf(TODAY)) || !dataMonths.lengt
 // ---- state <-> URL; filters and view are saved in tcg.voices. Without a saved choice the game filter starts from the
 // /events/ saved one (tcg.ev.filters), keeping only games that have topics here. Nothing is written back to /events/.
 const SAVED_KEY = 'tcg.voices', EV_KEY = 'tcg.ev.filters';
+// マイカレンダー (LOGIN builds): a logged-in account's setting, in memory only (src/corner.html window.snPersonal,
+// "sn:personal"). With one, the title filter starts from its titles that have topics here unless the link names
+// titles; the saved ones are ignored and left untouched. s.mine: the titles came from it (kept out of the address bar);
+// s.noTopic: none of its titles has topics, so all show with a note. Changes made here last this visit only.
+const PS = window.snPersonal;
+const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
+const myKey = () => { const c=myCal(); return c ? (window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c) : ''; };
 function parse(q){
   const games=(q.get('game')||'').split(',').filter(c=>GAME[c]);
   return {game:[...new Set(games)], att:ATT[q.get('att')]?q.get('att'):'', view:q.get('view')==='list'?'list':'cal',
     month:/^\d{4}-\d{2}$/.test(q.get('month')||'')?q.get('month'):null};
 }
-function readURL(){
-  const q=new URLSearchParams(location.search);
+// ownGame: the link named titles or the visitor chose them here (the address bar may also hold saved ones written at load)
+const LINK_Q=new URLSearchParams(location.search);
+let ownGame=!!LINK_Q.get('game');
+function readURL(q0){
+  const q=q0||new URLSearchParams(location.search), c=myCal();
   let s;
   if(q.toString()) s=parse(q);
   else {
-    const saved=store.get(SAVED_KEY,null);
+    const raw=store.get(SAVED_KEY,null);
+    // マイカレンダー: the saved titles do not apply (the rest does)
+    const saved=raw&&typeof raw==='object'&&c ? Object.fromEntries(Object.entries(raw).filter(([k])=>k!=='game')) : raw;
     if(saved&&typeof saved==='object') s=parse(new URLSearchParams(Object.entries(saved).filter(([,v])=>typeof v==='string'&&v)));
     else {
       const ev=store.get(EV_KEY,null), g=ev&&typeof ev.game==='string'?ev.game.split(',').filter(c=>dataGames.includes(c)):[];
       s=parse(new URLSearchParams(g.length?{game:g.join(',')}:{}));
     }
   }
+  s.mine=false; s.noTopic=false;
+  if(c&&!ownGame){ s.game=dataGames.filter(x=>c.games.includes(x)); s.mine=true; s.noTopic=c.games.length>0&&!s.game.length; }
   const [lo,hi]=bounds();
   if(!s.month||s.month<lo||s.month>hi) s.month=homeMonth();
   return s;
 }
 function toQuery(s){
   const q=new URLSearchParams();
-  if(s.game.length) q.set('game',s.game.join(','));
+  if(s.game.length&&!s.mine) q.set('game',s.game.join(','));
   if(s.att) q.set('att',s.att);
   if(s.view==='list') q.set('view','list');
   if(s.view==='cal' && s.month!==homeMonth()) q.set('month',s.month);
@@ -299,8 +313,13 @@ let state = readURL();
 history.replaceState(null,'',location.pathname+(toQuery(state)?'?'+toQuery(state):'')+location.hash);
 function commit(ch, opts={}){
   Object.assign(state,ch);
+  // a choice made here is the visitor's own (in the address bar from now on)
+  if('game' in ch){ state.mine=false; state.noTopic=false; if(!opts.auto) ownGame=true; }
   if(!opts.auto){
-    const o={}; if(state.game.length) o.game=state.game.join(','); if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
+    // マイカレンダー: the saved titles stay as they were
+    const prev=store.get(SAVED_KEY,null), o={};
+    if(myCal()){ if(prev&&typeof prev.game==='string'&&prev.game) o.game=prev.game; }
+    else if(state.game.length) o.game=state.game.join(','); if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
     store.set(SAVED_KEY,o);
   }
   const qs=toQuery(state), url=location.pathname+(qs?'?'+qs:'');
@@ -308,6 +327,18 @@ function commit(ch, opts={}){
   render();
 }
 window.addEventListener('popstate',()=>{ state=readURL(); render(); });
+// the account's setting arrived, changed or went (logout, another account): the titles start over (no request: the
+// filter is applied to the topics already loaded)
+let myLast=myKey();
+function applyMy(){
+  const k=myKey(); if(k===myLast) return; myLast=k;
+  // from the link the page was opened with: this visit's title choices go with the previous state
+  ownGame=!!LINK_Q.get('game');
+  const s=readURL(LINK_Q); s.view=state.view; s.month=state.month; s.att=state.att;
+  state=s; history.replaceState(history.state,'',location.pathname+(toQuery(s)?'?'+toQuery(s):'')+location.hash);
+  render();
+}
+if(PS){ document.addEventListener('sn:personal',applyMy); document.addEventListener('sn:user',applyMy); }
 
 // ---- filtering
 const inGame = x => !state.game.length || state.game.includes(x.game);
@@ -332,6 +363,7 @@ const listEntries = () => SNAPS.slice().reverse().map(s=>({snap:s, ts:s.topics.f
 // ---- controls
 const chip = (key,val,label,on,extra='',style='') => `<button class="chip${extra}" data-k="${key}" data-v="${esc(val)}" aria-pressed="${on}"${style?` style="${style}"`:''}>${label}</button>`;
 function renderControls(){
+  $('myTag').hidden=!state.mine; $('myNote').textContent=state.mine&&state.noTopic?'選んだタイトルの話題はありません（すべてのタイトルを表示）':'';
   const fk=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.k?[document.activeElement.dataset.k,document.activeElement.dataset.v]:null;
   const cal=state.view==='cal';
   // numbers: this month's topics (calendar) or all entries (list) under the attitude filter
@@ -367,7 +399,8 @@ document.querySelector('.panel').addEventListener('click',e=>{
   if(e.target.closest('#resetAll')){ commit({game:[],att:''}); return; }
   const b=e.target.closest('[data-k]'); if(!b) return;
   const k=b.dataset.k, v=b.dataset.v;
-  if(k==='game'){ commit({game: v ? (state.game.includes(v)?state.game.filter(x=>x!==v):[...state.game,v]) : []}); track('voices_filter',{key:'game',value:v||'all'}); }
+  // (マイカレンダー: no title value in analytics)
+  if(k==='game'){ commit({game: v ? (state.game.includes(v)?state.game.filter(x=>x!==v):[...state.game,v]) : []}); track('voices_filter',{key:'game',...(myCal()?{}:{value:v||'all'})}); }
   if(k==='att'){ commit({att: v===state.att ? '' : v}); track('voices_filter',{key:'att',value:v||'all'}); }
 });
 $('prev').onclick=()=>commit({month:addM(state.month,-1)});
