@@ -379,7 +379,8 @@ more `/events/days` when it differs from the saved one; the saved one is then no
 
 **/events/ with マイカレンダー**: the page loads with the saved filters, then, once the account answers, switches to
 the account's location and titles with events (the same `/events/` queries and cache keys, no account id): one more
-set of the page's usual requests only when the API query changed. `/voices/` and `/releases/` filter what they already
+set of the page's usual requests only when the effective API query changed; a resolved `/geo` guess is reused, never
+asked twice in a visit. `/voices/` and `/releases/` filter what they already
 loaded (no request).
 
 **Today page** (`/`, `src/home.html`): no request without a saved location. With one, 2-3 requests per visit, all

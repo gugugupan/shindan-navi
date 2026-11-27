@@ -258,7 +258,8 @@
       else { verify(false); refresh(false); }
     });
     // back to this tab (or from the back/forward cache): the session may belong to another account by now
-    window.addEventListener('pageshow',e=>{ if(e.persisted) verify(true); });
+    // (its prefs too, unthrottled: the setting may have changed or gone meanwhile)
+    window.addEventListener('pageshow',e=>{ if(e.persisted) verify(true).then(()=>refresh(true)); });
     window.addEventListener('pagehide',()=>{ if(timer) flush(true); });
     window.snPrefs={changed(){ schedule(1000); }};
     // state(): 'wait' (account or its prefs not known yet), 'error' (the prefs did not load: retry()), 'out' (logged

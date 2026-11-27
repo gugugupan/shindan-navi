@@ -693,14 +693,18 @@ const state = {
 
 const track = (name, params) => { try { if (window.gtag) window.gtag('event', name, params || {}); } catch (e) {} };
 // マイカレンダー (LOGIN builds): a logged-in account's setting, in memory only (src/corner.html window.snPersonal,
-// "sn:personal"). With one, the title chips (not on hubs) and a hub's event location start from it instead of the saved
-// ones (tcg.sel / tcg.ev.filters, ignored and left untouched); changes here last this visit only and are never saved,
-// synced or sent to analytics with their values. myPick: the account (user id + setting) the shown choice came from.
+// "sn:personal"). guarded(): logged in with a setting, or logged in and the account's answer not here yet (or failed).
+// While guarded, the title chips (not on hubs) and a hub's event location live in page memory only, whoever chose
+// them: never in tcg.sel / tcg.ev.filters, the account sync, links or analytics values. With a setting they start
+// from it (the saved ones are ignored and left untouched) unless the visitor chose here; when the answer says logged
+// out or no setting, normal behaviour resumes (nothing was written meanwhile).
 const PS = window.snPersonal;
 const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
-const myKey = () => { const c=myCal(); return c ? (window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c) : ''; };
-// the titles: personal = the chips came from it; noRel = none of its titles is on this page (all shown, with a note)
-const my = {key:'', personal:false, noRel:false};
+const guarded = () => { const st=PS?PS.state():'out'; return st==='set'||st==='wait'||st==='error'; };
+const modeKey = () => { const c=myCal(); return guarded() ? 'g|'+(c?(window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c):'') : ''; };
+// the titles: personal = the chips came from the setting; noRel = none of its titles is on this page (all shown,
+// with a note); own = the visitor chose here; local = the saved chips at load (shown again without the setting)
+const my = {key:null, personal:false, noRel:false, own:false, local:null};
 const starKey = d => d.id;
 // favourites used to be stored as "date|name"; map those to ids once, keep anything unknown as is
 const stars = new Set(store.get('tcg.stars',[]).map(k=>{
@@ -769,14 +773,21 @@ function renderMy(){
 // saved ones without it (the visit's own changes belong to the previous state and go too)
 function applyMy(){
   if(HUB||(PAGE&&PAGE.game)) return;
-  const k=myKey(); if(k===my.key) return;
+  const k=modeKey(); if(k===my.key) return;
+  if(my.local===null) my.local=[...state.sel];
   const c=myCal(); my.key=k;
+  if(my.own) return;
   if(c){
-    const labels=c.games.map(x=>REG_LABELS[x]).filter(Boolean);
-    const on=labels.filter(g=>counts[g]);
+    // a month page: the titles with releases in its month
+    const labels=c.games.map(x=>REG_LABELS[x]).filter(Boolean), here=g=>PAGE&&PAGE.month?DATA.some(d=>d.game===g&&d.date.startsWith(PAGE.month)):!!counts[g];
+    const on=labels.filter(here);
     state.sel=new Set(on); my.personal=true; my.noRel=labels.length>0&&!on.length;
-  } else { state.sel=new Set(store.get('tcg.sel',[]).filter(g=>counts[g])); my.personal=false; my.noRel=false; }
+  } else if(my.personal){ state.sel=new Set(my.local); my.personal=false; my.noRel=false; }
+  else return;
+  // the chips are rebuilt: keep the focused one
+  const f=document.activeElement&&document.getElementById('chips').contains(document.activeElement)?document.activeElement.dataset.g:null;
   render();
+  if(f!=null) [...document.querySelectorAll('#chips .chip')].find(b=>b.dataset.g===f)?.focus();
 }
 function renderChips(){
   renderMy();
@@ -798,9 +809,9 @@ document.getElementById('chips').addEventListener('click',e=>{
   const g=b.dataset.g;
   if(b.dataset.star){ state.starOnly=!state.starOnly; store.set('tcg.starOnly',state.starOnly); track('filter_favorites',{on:state.starOnly}); render(); return; }
   if(!g){ state.sel.clear(); state.starOnly=false; store.set('tcg.starOnly',false); } else state.sel.has(g)?state.sel.delete(g):state.sel.add(g);
-  my.personal=false; my.noRel=false;
-  // マイカレンダー: this visit only, no title in analytics
-  if(myCal()) { if(g) track('filter_game',{}); }
+  my.personal=false; my.noRel=false; my.own=true;
+  // guarded: this visit only, no title in analytics
+  if(guarded()) { if(g) track('filter_game',{}); }
   else { store.set('tcg.sel',[...state.sel]); if(g) track('filter_game',{game:g, on:state.sel.has(g)}); }
   render();
 });
@@ -1249,7 +1260,7 @@ const savedPref = () => { const s=store.get(EV_KEY,null); return (s&&typeof s.pr
 let evPref=EVH?savedPref():'', evGuess=false;
 // マイカレンダー: its location (else the guess; the saved one is ignored); evMine = the shown one is it; evVisit = picked
 // on this page while the account has a setting (this visit only)
-let evMine=false, evVisit='', evKey='';
+let evMine=false, evVisit='', evKey=null;
 const EVD={}; // `${pref}|${YYYY-MM}` -> 'loading' | 'error' | {date: {n, types}}
 const evOn = k => { if(!EVH||!evPref) return null; const m=EVD[evPref+'|'+k.slice(0,7)]; return m&&typeof m==='object'&&m[k]||null; };
 const evMonthLoaded = k => { const m=EVD[evPref+'|'+k.slice(0,7)]; return !!m&&typeof m==='object'; };
@@ -1288,7 +1299,7 @@ function evShort(x){
   return r?[...top,['ほか',r]]:top;
 }
 // (with a マイカレンダー the link carries no location: nothing of the setting goes into a URL)
-const evDayLink = k => '/events/?'+new URLSearchParams(myCal()?{game:HUB.code,range:'custom',from:k,to:k}:{game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
+const evDayLink = k => '/events/?'+new URLSearchParams(guarded()?{game:HUB.code,range:'custom',from:k,to:k}:{game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
 function evPart(k){
   if(!EVH||!evPref||!evMonthLoaded(k)) return '';
   const x=evOn(k), loc=esc(EVH.locName(evPref)+(evGuess?'（推定）':''));
@@ -1309,9 +1320,9 @@ function renderLoc(){
 if(EVH){
   document.getElementById('locLine').addEventListener('click',e=>{
     if(!e.target.closest('#hubLoc')) return;
-    EVH.open({current:()=>evGuess?'':evPref, onPick:c=>{
-      if(myCal()) evVisit=c;
-      else { const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{}; o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed(); }
+    EVH.open({current:()=>evGuess?'':evPref, visit:guarded(), onPick:c=>{
+      if(guarded()) evVisit=c;
+      else { evVisit=''; const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{}; o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed(); }
       evPref=c; evGuess=false; evMine=false; locChanged();
       document.getElementById('hubLoc').focus();
     }});
@@ -1321,9 +1332,11 @@ if(EVH){
   const guess=()=>geo||(geo=fetch(`${PAGE.eventsApi}/geo`,{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(j=>j&&EVH.PREF[j.region_code]?j.region_code:'',()=>''));
   // the location from the saved filters (マイカレンダー: its own, or this visit's pick), else the guess; re-run when
   // they change (account sync, another tab, the account's setting)
-  const chosen = () => { const c=myCal(); return c ? evVisit||(c.location&&EVH.isLoc(c.location)?c.location:'') : savedPref(); };
+  // (a location picked while guarded stays for the visit; the account's is ignored once logged out)
+  const chosen = () => { const c=myCal(); return evVisit || (c ? (c.location&&EVH.isLoc(c.location)?c.location:'') : savedPref()); };
   async function syncLoc(){
-    const k=myKey(); if(k!==evKey){ evKey=k; evVisit=''; }
+    // an account change closes an open picker (its pressed location may no longer be the shown one)
+    const k=modeKey(); if(k!==evKey){ if(evKey!==null) EVH.close(); evKey=k; }
     const p=chosen(), mine=!!myCal()&&!evVisit&&!!p;
     if(p){ if(p!==evPref||evGuess||mine!==evMine){ evPref=p; evGuess=false; evMine=mine; locChanged(); } return; }
     if(evMine){ evMine=false; locChanged(); }

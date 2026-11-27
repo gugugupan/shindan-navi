@@ -217,7 +217,8 @@ const LP_PREFS = ['hokkaido','aomori','iwate','miyagi','akita','yamagata','fukus
   'niigata','toyama','ishikawa','fukui','yamanashi','nagano','gifu','shizuoka','aichi','mie','shiga','kyoto','osaka','hyogo','nara','wakayama','tottori',
   'shimane','okayama','hiroshima','yamaguchi','tokushima','kagawa','ehime','kochi','fukuoka','saga','nagasaki','kumamoto','oita','miyazaki','kagoshima','okinawa'];
 function renderLanding(){
-  const el=document.getElementById('lpl'), loc=state.mine&&state.mine.pref?null:state.pref[0];
+  // guarded: only for a title and location the page's link named or the visitor chose (never the account's)
+  const el=document.getElementById('lpl'), loc=guarded()&&!(own.game&&own.pref)?null:state.pref[0];
   const slug = loc===ONLINE ? 'online' : loc ? LP_PREFS[+loc.slice(3)-1] : null;
   let codes=[];
   if(slug){
@@ -267,30 +268,24 @@ const rangeOf = s => s.range==='custom' ? [s.from, addD(s.to,1)] : [TODAY, addD(
 const LIST_KEYS = {game:'game', pref:'pref', type:'type'};
 const SAVED_KEY = 'tcg.ev.filters';
 // マイカレンダー (LOGIN builds): a logged-in account's setting, in memory only (src/corner.html window.snPersonal,
-// "sn:personal"). With one, the titles and location start from it unless the link names them; the saved ones are
-// ignored and left untouched. s.mine.game / .pref: that value came from it (kept out of the address bar); s.noEv:
-// none of its titles has events here, so all titles show with a note. Changes made here last this visit only (in the
-// address bar like any choice, never saved, synced or sent to analytics with their values).
+// "sn:personal"). guarded(): logged in with a setting, or logged in and the account's answer not here yet (or failed).
+// While guarded, the titles and location live in page memory only, whoever chose them: never in the address bar or
+// history, localStorage, the account sync or analytics values. With a setting they start from it, except what the
+// page's link named or the visitor chose here (own); the saved ones are ignored and left untouched. s.mine.game /
+// .pref: the value came from the setting; s.noEv: none of its titles has events here (all titles, with a note).
+// When the answer says logged out or no setting, normal behaviour resumes (nothing was written meanwhile).
 const PS = window.snPersonal;
 const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
-const myKey = () => { const c=myCal(); return c ? (window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c) : ''; };
-// own: the link named it or the visitor chose it here (the address bar may also hold saved filters written at load)
+const guarded = () => { const st=PS?PS.state():'out'; return st==='set'||st==='wait'||st==='error'; };
+const modeKey = () => { const c=myCal(); return guarded() ? 'g|'+(c?(window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c):'') : ''; };
 const LINK_Q = new URLSearchParams(location.search);
 const own = {game:!!LINK_Q.get('game'), pref:!!LINK_Q.get('pref')};
-function withMine(s){
-  const c=myCal(); s.mine={game:false,pref:false}; s.noEv=false;
-  if(!c) return s;
-  if(!own.game){ const eg=GAMES.map(g=>g.code).filter(x=>c.games.includes(x)); s.game=eg; s.mine.game=true; s.noEv=c.games.length>0&&!eg.length; }
-  if(!own.pref&&c.location&&(PREF[c.location]||c.location===ONLINE)){ s.pref=[c.location]; s.mine.pref=true; }
+function readURL(q0=new URLSearchParams(location.search)){
+  const s=readQuery(q0); s.mine={game:false,pref:false}; s.noEv=false;
   return s;
 }
-function readURL(q0=new URLSearchParams(location.search)){
-  return withMine(readQuery(q0));
-}
 function readQuery(q0){
-  const raw=store.get(SAVED_KEY,null);
-  // マイカレンダー: the saved titles and location do not apply
-  const saved=raw&&typeof raw==='object'&&myCal() ? Object.fromEntries(Object.entries(raw).filter(([k])=>k!=='game'&&k!=='pref')) : raw;
+  const saved=store.get(SAVED_KEY,null);
   const fromSaved=()=>new URLSearchParams(Object.entries(saved).filter(([,v])=>typeof v==='string'&&v));
   if(!saved||typeof saved!=='object') return parseQuery(q0,false);
   if(!q0.toString()) return parseQuery(fromSaved(),true);
@@ -331,7 +326,9 @@ function backView(){
 }
 function toQuery(s){
   const q=new URLSearchParams();
-  Object.keys(LIST_KEYS).forEach(k=>{ if(s[k].length&&!(s.mine&&s.mine[k])) q.set(k,s[k].join(',')); });
+  // (guarded: titles and location stay out of the address bar)
+  const g=guarded();
+  Object.keys(LIST_KEYS).forEach(k=>{ if(s[k].length&&!(g&&k!=='type')) q.set(k,s[k].join(',')); });
   if(s.days) q.set('days',s.days);
   if(s.range==='custom'){ q.set('range','custom'); q.set('from',s.from); q.set('to',s.to); }
   if(s.view!==defaultView(s)) q.set('view',s.view);
@@ -348,14 +345,16 @@ function apiQuery(s,[from,until]){
 }
 
 let state = readURL();
+// the saved / linked titles and location at load: what a page without the setting shows again
+const localVal = {game:state.game.slice(), pref:state.pref.slice()};
 history.replaceState(history.state,'',location.pathname+(toQuery(state)?'?'+toQuery(state):''));
 let meta = null, metaErr = false;
 
 // filters (not the date range) survive visits
 function saveFilters(){
-  const o={}, prev=store.get(SAVED_KEY,null), mine=!!myCal();
+  const o={}, prev=store.get(SAVED_KEY,null), mine=guarded();
   ['game','pref','type'].forEach(k=>{
-    // マイカレンダー: the saved titles and location stay as they were
+    // guarded: the saved titles and location stay as they were
     if(mine&&k!=='type'){ if(prev&&typeof prev[k]==='string'&&prev[k]) o[k]=prev[k]; return; }
     if(state[k].length) o[k]=state[k].join(',');
   });
@@ -369,7 +368,7 @@ function saveFilters(){
 // while the visitor has not chosen any and the link carried none.
 let chose=false;
 document.addEventListener('sn:prefs',()=>{
-  if(chose || state.hadQuery) return;
+  if(chose || state.hadQuery || guarded()) return;
   const s=readURL(new URLSearchParams()); if(toQuery(s)===toQuery(state)&&apiQuery(s,rangeOf(s)).toString()===apiQuery(state,rangeOf(state)).toString()) return;
   state=s; history.replaceState(history.state,'',location.pathname+(toQuery(s)?'?'+toQuery(s):''));
   renderControls(); reload();
@@ -377,7 +376,7 @@ document.addEventListener('sn:prefs',()=>{
 function commit(changes, opts={}){
   const back=state.view, wasDay=isDayState(state), backTo=wasDay?backView():null;
   Object.assign(state, changes);
-  // a choice made here is the visitor's own (in the address bar from now on)
+  // a choice made here is the visitor's own (in the address bar only when not guarded)
   if(!opts.auto){ if('game' in changes) own.game=true; if('pref' in changes) own.pref=true; }
   if(state.mine){ if('game' in changes){ state.mine.game=false; state.noEv=false; } if('pref' in changes) state.mine.pref=false; }
   normCustom(state);
@@ -390,26 +389,36 @@ function commit(changes, opts={}){
   renderControls();
   reload();
 }
-window.addEventListener('popstate',()=>{ state=readURL(); renderControls(); reload(); });
-// the account's setting arrived, changed or went (logout, another account): start over from the link the page was
-// opened with and it (or the saved filters without it), dropping this visit's title / location choices; only a
-// changed query asks the API again
-let myLast=myKey();
+// (guarded: the address bar has no titles / location, so Back keeps the ones in memory)
+window.addEventListener('popstate',()=>{
+  const s=readURL();
+  if(guarded()){ s.game=state.game; s.pref=state.pref; s.mine=state.mine; s.noEv=state.noEv; }
+  state=s; renderControls(); reload();
+});
+// The account's answer or setting changed: titles / location not the visitor's own (link or choice) come from the
+// setting, else from the saved filters at load (or the guess); then the address bar is rewritten (without them while
+// guarded). Only a changed effective query asks the API again; a resolved guess is reused.
+let myLast=modeKey();
 function applyMy(){
-  const k=myKey(); if(k===myLast) return; myLast=k;
-  const before=apiQuery(state,rangeOf(state)).toString();
-  own.game=!!LINK_Q.get('game'); own.pref=!!LINK_Q.get('pref');
-  const s=readURL(LINK_Q); s.view=state.view; s.month=state.month;
-  if(!LINK_Q.get('range')&&isDayState(state)){ s.range=state.range; s.from=state.from; s.to=state.to; }
-  state=s; history.replaceState(history.state,'',location.pathname+(toQuery(s)?'?'+toQuery(s):''));
+  const k=modeKey(); if(k===myLast) return; myLast=k;
+  const before=apiQuery(state,rangeOf(state)).toString(), c=myCal();
+  state.noEv=false;
+  for(const key of ['game','pref']){
+    if(own[key]){ state.mine[key]=false; continue; }
+    if(c&&key==='game'){ const eg=GAMES.map(g=>g.code).filter(x=>c.games.includes(x)); state.game=eg; state.mine.game=true; state.noEv=c.games.length>0&&!eg.length; }
+    else if(c&&key==='pref'){ const ok=c.location&&(PREF[c.location]||c.location===ONLINE); state.pref=ok?[c.location]:(geoCode?[geoCode]:[]); state.mine.pref=!!ok; state.autoPref=!ok&&!!geoCode; }
+    else if(state.mine[key]){ state[key]=localVal[key].length||key==='game'||!geoCode?localVal[key].slice():[geoCode]; state.mine[key]=false; }
+  }
+  history.replaceState(history.state,'',location.pathname+(toQuery(state)?'?'+toQuery(state):''));
+  closeLoc();
   renderControls();
 <!--LANDING-->  renderLanding();
 <!--/LANDING-->  if(!state.pref.length){ guessPref(); return; }
   if(apiQuery(state,rangeOf(state)).toString()!==before) reload();
 }
 if(PS){ document.addEventListener('sn:personal',applyMy); document.addEventListener('sn:user',applyMy); }
-// analytics: a title / location value only when it is not the account's (マイカレンダー)
-const fval = v => myCal() ? {} : {value:v};
+// analytics: no title / location value while guarded
+const fval = v => guarded() ? {} : {value:v};
 
 // ---- controls
 const chip = (key,val,label,on,extra='') => `<button class="chip${extra}" data-k="${key}" data-v="${esc(val)}" aria-pressed="${on}">${label}</button>`;
@@ -568,8 +577,10 @@ function prefCounts(){
   return {...r, filtered:!!(state.game.length||state.type.length||state.days),
     label:!r.all?'掲載中のイベント数':ym?`${+ym.slice(5)}月のイベント数`:`${+months[0].slice(5)}月〜${+months[months.length-1].slice(5)}月のイベント数`};
 }
+// an account change closes an open picker (its location may no longer be the shown one)
+const closeLoc = () => window.snLoc.close();
 function openPref(fromHead){
-  window.snLoc.open({current:()=>state.pref[0], counts:prefCounts, onPick:c=>{
+  window.snLoc.open({current:()=>state.pref[0], counts:prefCounts, visit:guarded(), onPick:c=>{
     if(state.pref.length!==1||state.pref[0]!==c){ commit({pref:[c]}); track('events_filter',{key:'pref',...fval(c)}); }
     document.querySelector(fromHead?'#locBtn':'[data-f="pref"]')?.focus();
   }});
@@ -1095,10 +1106,11 @@ async function loadMeta(){
 }
 
 // no location from the link or saved filters: preselect the prefecture the server guesses from the IP
+// the guess is asked once per visit and reused (account changes, Back)
+let geoCode=null, geoAsked=null;
 async function guessPref(){
-  state.guessing=true; reload();
-  let code=null;
-  try{ const r=await api('/geo'); code=r&&r.region_code; }catch(e){}
+  if(geoAsked===null){ state.guessing=true; reload(); geoAsked=api('/geo').then(r=>r&&r.region_code,()=>null); }
+  const code=await geoAsked; geoCode=PREF[code]?code:null;
   state.guessing=false;
   if(state.pref.length) return;
   if(PREF[code]){ state.autoPref=true; commit({pref:[code]},{replace:true,auto:true}); }
