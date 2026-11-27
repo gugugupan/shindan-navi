@@ -2518,6 +2518,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       const acct = who && s.accts[who];
       if (p === '/api/v1/me' && req.method() === 'GET') {
         if (s.meDelay) await new Promise(r => setTimeout(r, s.meDelay));
+        if (s.meAt == null) s.meAt = s.log.length;
         return who ? route.fulfill({ json: { user: { id: who, display_name: `User ${who}`, avatar_url: null, plan: 'free' } } }) : route.fulfill({ status: 401, json: { error: 'unauthenticated' } });
       }
       if (p === '/api/v1/me' && req.method() === 'DELETE') { delete s.accts[who]; s.who = null; return route.fulfill({ status: 204, body: '' }); }
@@ -2539,6 +2540,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
         return route.fulfill({ json: body });
       }
       if (p.endsWith('/events/meta')) return route.fulfill({ json: { games: [], types: [], prefectures: [] } });
+      if (p === '/api/v1/geo') return route.fulfill({ json: { region_code: null } });
       const games = u.searchParams.get('game') ? u.searchParams.get('game').split(',') : null, mine = evs.filter(e => !games || games.includes(e.game_code));
       if (p.endsWith('/events/days')) return route.fulfill({ json: { days: [{ date: TODAY, count: mine.length, by_game: Object.fromEntries(mine.map(e => [e.game_code, 1])) }] } });
       return route.fulfill({ json: { events: u.searchParams.get('from') > TODAY ? [] : mine, next_cursor: null } });
@@ -2853,6 +2855,134 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
     for (const b of [...new Set(s.bad)]) fail(where, b);
     console.log(`  ${where.padEnd(22)} checked`);
     await ctx.close();
+  }
+
+  // マイカレンダー on the other pages (owner 2026-11-27): /events/ (titles with events + location), /voices/ (titles with
+  // topics), /releases/ (title chips), a hub (its event location) start from the account's setting once it answered;
+  // the saved filters are ignored and left untouched; changes there last the visit only (no storage, no sync, no
+  // analytics value); nothing of it in the address bar; logout goes back to the saved filters.
+  {
+    const PLS = { ...LOCAL, 'tcg.voices': JSON.stringify({ game: 'UATCG' }), 'tcg.sel': JSON.stringify(['UNION ARENA']) };
+    const hub = (PAGES.find(p => p.js && p.js.hub && p.js.hub.code === 'PTCG') || {}).path;
+    const pg = page => page.evaluate(() => ({ url: location.pathname + location.search + location.hash, tag: !!document.getElementById('myTag') && !document.getElementById('myTag').hidden,
+      note: document.getElementById('myNote')?.textContent || '', loc: document.getElementById('locLine')?.textContent || '',
+      pressed: [...document.querySelectorAll('#games [aria-pressed="true"], #chips [aria-pressed="true"]')].map(b => b.dataset.v ?? b.dataset.g ?? ''),
+      hrefs: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')),
+      ls: Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])), gt: window.__gt }));
+    const reqs = (s, from = 0, to = s.log.length) => s.log.slice(from, to).filter(l => /^GET \/api\/v1\/events(\/days)?\?/.test(l)).map(l => new URL(l.slice(4), 'http://x').searchParams).map(q => `${q.get('pref')}|${q.get('game') || ''}`);
+    // the saved filters untouched; no account value in the address bar, links or analytics
+    // equal as data (account sync rewrites tcg.ev.filters with its keys in another order)
+    const canon = x => x && typeof x === 'object' ? Array.isArray(x) ? x.map(canon) : Object.fromEntries(Object.keys(x).sort().map(k => [k, canon(x[k])])) : x;
+    const same = (a, b) => a === b || (a != null && b != null && JSON.stringify(canon(JSON.parse(a))) === JSON.stringify(canon(JSON.parse(b))));
+    const kept = (where, v, loc, codes) => {
+      for (const k of ['tcg.ev.filters', 'tcg.voices', 'tcg.sel']) if (!same(v.ls[k], PLS[k])) fail(where, `${k} changed: ${v.ls[k]}`);
+      if (JSON.stringify(v.ls).includes('personal')) fail(where, 'personal data in localStorage');
+      if (v.url.includes(loc) || codes.some(c => new RegExp(`[?&,]game=[^&]*\\b${c}\\b`).test(v.url))) fail(where, `address bar carries the account's filters: ${v.url}`);
+      const bad = v.hrefs.filter(h => h.includes(`pref=${loc}`) || h.includes(`/${loc}/`));
+      if (bad.length) fail(where, `links carry the account's location ${JSON.stringify(bad.slice(0, 3))}`);
+      const g = v.gt.filter(a => /filter/.test(a[1]) && a[2] && ('value' in a[2] || 'game' in a[2]));
+      if (g.length) fail(where, `analytics with filter values ${JSON.stringify(g)}`);
+    };
+    const pages2 = [
+      ['/events/', async (where, page, s) => {
+        await page.waitForFunction(() => !document.getElementById('myTag').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'no マイカレンダー marker'));
+        await page.waitForTimeout(300);
+        const before = reqs(s, 0, s.meAt);
+        if (before.some(q => q.startsWith('JP-27'))) fail(where, `personal request before /me ${JSON.stringify(before)}`);
+        const after = reqs(s, s.meAt);
+        if (!after.length || after.some(q => q !== 'JP-27|OPCG,PTCG')) fail(where, `requests after /me ${JSON.stringify(after)}`);
+        let v = await pg(page);
+        if (JSON.stringify(v.pressed) !== JSON.stringify(['OPCG', 'PTCG'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
+        kept(where, v, 'JP-27', ['OPCG', 'PTCG']);
+        await page.screenshot({ path: path.join(OUT, 'personal-events-desktop.png'), fullPage: true });
+        // a change here: the visitor's own (address bar), not saved, no analytics value
+        await page.locator('#games [data-v="WS"]').click();
+        await page.waitForTimeout(300);
+        v = await pg(page);
+        if (!/game=OPCG,PTCG,WS|game=[^&]*WS/.test(v.url)) fail(where, `the visit's choice is not in the address bar ${v.url}`);
+        if (!same(v.ls['tcg.ev.filters'], PLS['tcg.ev.filters'])) fail(where, `tcg.ev.filters changed by a choice: ${v.ls['tcg.ev.filters']}`);
+        if (v.gt.some(a => a[1] === 'events_filter' && a[2] && 'value' in a[2])) fail(where, 'analytics value for a personal-mode choice');
+      }],
+      ['/voices/', async (where, page, s) => {
+        await page.waitForFunction(() => !document.getElementById('myTag').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'no マイカレンダー marker'));
+        let v = await pg(page);
+        if (JSON.stringify(v.pressed) !== JSON.stringify(['OPCG', 'PTCG'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
+        kept(where, v, 'JP-27', ['OPCG', 'PTCG']);
+        await page.screenshot({ path: path.join(OUT, 'personal-voices-desktop.png'), fullPage: true });
+        await page.locator('#games [data-v="UATCG"]').click();
+        v = await pg(page);
+        if (!same(v.ls['tcg.voices'], PLS['tcg.voices']) || v.gt.some(a => a[1] === 'voices_filter' && a[2] && 'value' in a[2])) fail(where, 'a choice was saved or tracked with its value');
+      }],
+      ['/releases/', async (where, page, s) => {
+        await page.waitForFunction(() => !document.getElementById('myTag').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'no マイカレンダー marker'));
+        let v = await pg(page);
+        const want = ['MTG', 'ONE PIECE', 'ポケモンカード'];
+        if (!v.pressed.length || v.pressed.some(g => !want.includes(g))) fail(where, `chips ${JSON.stringify(v.pressed)}`);
+        kept(where, v, 'JP-27', []);
+        await page.screenshot({ path: path.join(OUT, 'personal-releases-desktop.png'), fullPage: true });
+        await page.locator('#chips .chip.all').click();
+        v = await pg(page);
+        if (!same(v.ls['tcg.sel'], PLS['tcg.sel']) || v.tag) fail(where, `a choice was saved (${v.ls['tcg.sel']}) or the marker stayed`);
+      }],
+      ...(hub && HAS_EVENTS ? [[hub, async (where, page, s) => {
+        await page.waitForFunction(() => document.getElementById('locLine').textContent.includes('マイカレンダー'), null, { timeout: 5000 }).catch(() => fail(where, 'no マイカレンダー marker'));
+        await page.waitForTimeout(300);
+        const before = reqs(s, 0, s.meAt), after = reqs(s, s.meAt);
+        if (before.some(q => q.startsWith('JP-27'))) fail(where, `personal request before /me ${JSON.stringify(before)}`);
+        if (!after.length || after.some(q => !q.startsWith('JP-27|'))) fail(where, `requests after /me ${JSON.stringify(after)}`);
+        let v = await pg(page);
+        if (!v.loc.includes('大阪府')) fail(where, `location line "${v.loc}"`);
+        kept(where, v, 'JP-27', []);
+        await page.screenshot({ path: path.join(OUT, 'personal-hub-desktop.png'), fullPage: true });
+        // a pick here: this visit only
+        await page.locator('#hubLoc').click();
+        await page.locator('#prefDlg [data-pref="JP-40"]').click();
+        v = await pg(page);
+        if (!v.loc.includes('福岡県') || !same(v.ls['tcg.ev.filters'], PLS['tcg.ev.filters'])) fail(where, `a pick was saved or not shown "${v.loc}"`);
+      }]] : []),
+    ];
+    for (const [p, run] of pages2) {
+      const where = `マイカレンダー ${p}`;
+      const s = { who: 'uA', accts: ACCTS(), put: 200, log: [], puts: [], meDelay: 1500 };
+      const { ctx, page } = await open('desktop', s, { ls: PLS });
+      try {
+        await page.goto(`${BASE}${p}`);
+        await run(where, page, s);
+        // logout: the saved filters again, at once
+        const lo = s.log.length;
+        await page.locator('#userBtn').click();
+        await page.locator('#userPop [data-acct="logout"]').click();
+        await page.waitForFunction(() => window.snUser === null, null, { timeout: 5000 });
+        await page.waitForTimeout(500);
+        const v = await pg(page);
+        if (v.tag || v.loc.includes('マイカレンダー')) fail(where, 'marker after logout');
+        if (p === '/events/' && reqs(s, lo).some(q => q.startsWith('JP-27'))) fail(where, `account location after logout ${JSON.stringify(reqs(s, lo))}`);
+        if (p === '/events/' && !reqs(s, lo).some(q => q.startsWith('JP-13'))) fail(where, `saved location not back after logout ${JSON.stringify(reqs(s, lo))}`);
+        if (p === '/releases/' && JSON.stringify(v.pressed) !== JSON.stringify(['UNION ARENA'])) fail(where, `after logout ${JSON.stringify(v.pressed)}`);
+      } catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
+      for (const b of [...new Set(s.bad)]) fail(where, b);
+      console.log(`  ${where.padEnd(22)} checked`);
+      await ctx.close();
+    }
+    // none of the liked titles has events: all titles with the account's location and a note, never silently
+    {
+      const where = 'マイカレンダー /events/ no event titles';
+      const s = { who: 'uA', accts: ACCTS(), put: 200, log: [], puts: [] };
+      s.accts.uA.prefs.personal_calendar = { location: 'JP-27', games: ['MTG'] };
+      const { ctx, page } = await open('mobile', s, { ls: PLS });
+      try {
+        await page.goto(`${BASE}/events/`);
+        await page.waitForFunction(() => !document.getElementById('myTag').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'no marker'));
+        await page.waitForTimeout(300);
+        const v = await pg(page), r = reqs(s, s.meAt);
+        if (!v.note.includes('イベント情報はありません') || !r.length || r.some(q => q !== 'JP-27|')) fail(where, `note "${v.note}" requests ${JSON.stringify(r)}`);
+        await page.locator('#filterBtn').click().catch(() => {});
+        await page.screenshot({ path: path.join(OUT, 'personal-events-mobile.png'), fullPage: true });
+      } catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
+      for (const b of [...new Set(s.bad)]) fail(where, b);
+      console.log(`  ${where.padEnd(22)} checked`);
+      await ctx.close();
+    }
   }
 }
 
