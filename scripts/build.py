@@ -518,7 +518,7 @@ PRIVACY_EFFECTIVE_VOICES_D1='2026-11-22'
 # day that code goes live.
 PRIVACY_EFFECTIVE_PERSONAL='2026-11-26'
 # PERSONAL_PAGES: マイカレンダー also sets the first filters of /releases/, /events/, /voices/ and the hubs; with LOGIN
-PRIVACY_EFFECTIVE_PERSONAL_PAGES='2026-11-27'
+PRIVACY_EFFECTIVE_PERSONAL_PAGES='2026-11-29'
 if LOGIN_ENABLED and not PRIVACY_EFFECTIVE_LOGIN:
     sys.exit('LOGIN_ENABLED=1 needs PRIVACY_EFFECTIVE_LOGIN in scripts/build.py: set it to the date login goes live (YYYY-MM-DD)')
 if LOGIN_ENABLED and not (PRIVACY_EFFECTIVE_PERSONAL and PRIVACY_EFFECTIVE_PERSONAL_PAGES):
