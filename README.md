@@ -147,7 +147,7 @@ A browser key is public by design; restrictions are what protect it. Owner check
 
 `/feedback/`: `send_feedback` (`kind` only; never the text or the address).
 
-While logged in with a マイカレンダー (or while the account's answer is pending), `filter_game` (`/releases/`), `events_filter` (`key` game / pref on `/events/`) and `voices_filter` (`key` game) carry no title / location value.
+While logged in (unless the account has no マイカレンダー; also while its answer is pending or failed), `filter_game` (`/releases/`), `events_filter` (`key` game / pref on `/events/`) and `voices_filter` (`key` game) carry no title / location value.
 
 `/voices/`: `voices_filter` (`key` game / att), `switch_view`, `voices_open` (`kind` day / topic), `click_voice_post` (`kind` reacting: the official post, `game`).
 

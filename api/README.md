@@ -377,10 +377,10 @@ Without a saved location the hub asks `/geo` (no D1); no guess (most crawlers) m
 A logged-in account with a マイカレンダー location: the same request for that location once the account answers (one
 more `/events/days` when it differs from the saved one; the saved one is then not used).
 
-**/events/ with マイカレンダー**: the page loads with the saved filters, then, once the account answers, switches to
-the account's location and titles with events (the same `/events/` queries and cache keys, no account id): one more
-set of the page's usual requests only when the effective API query changed; a resolved `/geo` guess is reused, never
-asked twice in a visit. `/voices/` and `/releases/` filter what they already
+**/events/ with マイカレンダー**: while the account's answer is pending the page starts without the saved titles /
+location (the `/geo` guess, asked at most once a visit); the first answer sets them up once (the account's location
+and titles with events, the same `/events/` queries and cache keys, no account id; a request only when the
+effective query changed). Any later account or setting change reloads the page (its usual 2-3 requests again). `/voices/` and `/releases/` filter what they already
 loaded (no request).
 
 **Today page** (`/`, `src/home.html`): no request without a saved location. With one, 2-3 requests per visit, all

@@ -266,39 +266,39 @@ const homeMonth = () => dataMonths.includes(monthOf(TODAY)) || !dataMonths.lengt
 // ---- state <-> URL; filters and view are saved in tcg.voices. Without a saved choice the game filter starts from the
 // /events/ saved one (tcg.ev.filters), keeping only games that have topics here. Nothing is written back to /events/.
 const SAVED_KEY = 'tcg.voices', EV_KEY = 'tcg.ev.filters';
-// マイカレンダー (LOGIN builds): a logged-in account's setting, in memory only (src/corner.html window.snPersonal,
-// "sn:personal"). guarded(): logged in with a setting, or logged in and the account's answer not here yet (or failed).
-// While guarded, the title filter lives in page memory only, whoever chose it: never in the address bar or history,
-// tcg.voices or analytics values. With a setting it starts from its titles that have topics here, unless the page's
-// link named titles or the visitor chose them (ownGame); the saved ones are ignored and left untouched. s.mine: the
-// titles came from the setting; s.noTopic: none of its titles has topics (all show, with a note). When the answer
-// says logged out or no setting, normal behaviour resumes (nothing was written meanwhile).
+// マイカレンダー (LOGIN builds; src/corner.html window.snPersonal). guarded(): the session marker is set, unless the
+// account answered "logged in without a setting". While guarded, the title filter lives in page memory only, whoever
+// chose it: never in the address bar or history, tcg.voices or analytics values; the saved titles (and their /events/
+// fallback) are not read. It starts from the page's own link, else the setting's titles that have topics here
+// (s.mine; none of them: all, with a note, s.noTopic), else all. 反応 and the view behave as always. The first answer
+// after a pending start sets the filter up again (restart); any later change of account or setting reloads the page.
 const PS = window.snPersonal;
 const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
-const guarded = () => { const st=PS?PS.state():'out'; return st==='set'||st==='wait'||st==='error'; };
-const modeKey = () => { const c=myCal(); return guarded() ? 'g|'+(c?(window.snUser?window.snUser.id:'')+'|'+JSON.stringify(c):'') : ''; };
+const guarded = () => !!PS&&PS.guarded();
 function parse(q){
   const games=(q.get('game')||'').split(',').filter(c=>GAME[c]);
   return {game:[...new Set(games)], att:ATT[q.get('att')]?q.get('att'):'', view:q.get('view')==='list'?'list':'cal',
     month:/^\d{4}-\d{2}$/.test(q.get('month')||'')?q.get('month'):null};
 }
 const LINK_Q=new URLSearchParams(location.search);
-let ownGame=!!LINK_Q.get('game');
+// the titles are still the page link's own
+let fromLink=!!LINK_Q.get('game');
 // without a saved choice: the /events/ saved titles, kept to games with topics here
 const fallbackGames = () => { const ev=store.get(EV_KEY,null); return ev&&typeof ev.game==='string'?ev.game.split(',').filter(c=>dataGames.includes(c)):[]; };
-function readURL(){
-  const q=new URLSearchParams(location.search);
+const inBounds = s => { const [lo,hi]=bounds(); if(!s.month||s.month<lo||s.month>hi) s.month=homeMonth(); return s; };
+function readURL(q0){
+  const q=q0||new URLSearchParams(location.search), g=guarded();
   let s;
   if(q.toString()) s=parse(q);
   else {
     const saved=store.get(SAVED_KEY,null);
-    if(saved&&typeof saved==='object') s=parse(new URLSearchParams(Object.entries(saved).filter(([,v])=>typeof v==='string'&&v)));
-    else { const g=fallbackGames(); s=parse(new URLSearchParams(g.length?{game:g.join(',')}:{})); }
+    if(saved&&typeof saved==='object') s=parse(new URLSearchParams(Object.entries(saved).filter(([k,v])=>typeof v==='string'&&v&&!(g&&k==='game'))));
+    else { const f=g?[]:fallbackGames(); s=parse(new URLSearchParams(f.length?{game:f.join(',')}:{})); }
   }
   s.mine=false; s.noTopic=false;
-  const [lo,hi]=bounds();
-  if(!s.month||s.month<lo||s.month>hi) s.month=homeMonth();
-  return s;
+  const c=myCal();
+  if(g&&c&&!fromLink){ s.game=dataGames.filter(x=>c.games.includes(x)); s.mine=true; s.noTopic=c.games.length>0&&!s.game.length; }
+  return inBounds(s);
 }
 function toQuery(s){
   const q=new URLSearchParams();
@@ -310,45 +310,41 @@ function toQuery(s){
   return q.toString().replace(/%2C/g,',');
 }
 let state = readURL();
-// the saved / linked titles at load: what the page shows again without the setting
-const localGame = state.game.slice();
 history.replaceState(null,'',location.pathname+(toQuery(state)?'?'+toQuery(state):'')+location.hash);
 function commit(ch, opts={}){
   Object.assign(state,ch);
-  if('game' in ch){ state.mine=false; state.noTopic=false; if(!opts.auto) ownGame=true; }
+  if('game' in ch){ state.mine=false; state.noTopic=false; fromLink=false; }
   if(!opts.auto){
-    const prev=store.get(SAVED_KEY,null), o={};
-    if(guarded()){
-      // guarded: the saved titles stay (an absent key keeps its /events/ fallback); a title-only change writes nothing
-      const g=prev&&typeof prev==='object' ? (typeof prev.game==='string'?prev.game:'') : fallbackGames().join(',');
-      if(g) o.game=g;
-    } else if(state.game.length) o.game=state.game.join(',');
-    if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
-    const same = prev&&typeof prev==='object' ? JSON.stringify(o)===JSON.stringify(prev) : !o.att&&!o.view;
-    if(!(guarded()&&same)) store.set(SAVED_KEY,o);
+    if(!guarded()){
+      const o={}; if(state.game.length) o.game=state.game.join(','); if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
+      store.set(SAVED_KEY,o);
+    } else if('att' in ch || 'view' in ch){
+      // guarded: only 反応 / the view are saved; the saved titles stay (an absent key keeps its /events/ fallback)
+      const prev=store.get(SAVED_KEY,null), o={}, g=prev&&typeof prev==='object' ? (typeof prev.game==='string'?prev.game:'') : fallbackGames().join(',');
+      if(g) o.game=g; if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
+      store.set(SAVED_KEY,o);
+    }
   }
   const qs=toQuery(state), url=location.pathname+(qs?'?'+qs:'');
   if(url!==location.pathname+location.search) history.pushState(null,'',url);
   render();
 }
-// (guarded: the address bar has no titles, so Back keeps the ones in memory)
-window.addEventListener('popstate',()=>{ const s=readURL(); if(guarded()){ s.game=state.game; s.mine=state.mine; s.noTopic=state.noTopic; } state=s; render(); });
-// The account's answer or setting changed: titles not the visitor's own come from the setting, else back to the ones
-// at load; the address bar is rewritten (without them while guarded); an open day dialog closes (its topics follow
-// the filter). No request: the filter applies to the topics already loaded.
-let myLast=null;
-function applyMy(){
-  const k=modeKey(); if(k===myLast) return; const first=myLast===null; myLast=k;
-  const c=myCal();
-  if(!ownGame){
-    if(c){ state.game=dataGames.filter(x=>c.games.includes(x)); state.mine=true; state.noTopic=c.games.length>0&&!state.game.length; }
-    else if(state.mine){ state.game=localGame.slice(); state.mine=false; state.noTopic=false; }
-  }
+// (guarded: the address bar has no titles, so Back takes 反応 / the view from it alone and keeps the titles)
+window.addEventListener('popstate',()=>{
+  if(guarded()){ const s=inBounds(parse(new URLSearchParams(location.search))); s.game=state.game; s.mine=state.mine; s.noTopic=state.noTopic; state=s; }
+  else state=readURL();
+  render();
+});
+// the first account answer after a pending start: the filter as a fresh start would set it (nothing was written
+// meanwhile); an open day dialog closes (its topics follow the filter). No request.
+function restart(){
+  fromLink=!!LINK_Q.get('game');
+  state=readURL(LINK_Q);
   history.replaceState(history.state,'',location.pathname+(toQuery(state)?'?'+toQuery(state):'')+location.hash);
-  if(!first&&dlg.open) dlg.close();
+  if(dlg.open) dlg.close();
   render();
 }
-if(PS){ document.addEventListener('sn:personal',applyMy); document.addEventListener('sn:user',applyMy); }
+if(PS) PS.watch(restart);
 
 // ---- filtering
 const inGame = x => !state.game.length || state.game.includes(x.game);
@@ -626,7 +622,6 @@ function render(){
 }
 renderFresh();
 render();
-applyMy();
 // Deep links (shared links, the home page later): #d=YYYY-MM-DD opens that day, #t=<topic id> one topic, also when the
 // hash is edited by hand. Others are dropped (and close the dialog).
 function fromHash(){
