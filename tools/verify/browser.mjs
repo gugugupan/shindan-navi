@@ -2519,6 +2519,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       if (p === '/api/v1/me' && req.method() === 'GET') {
         if (s.meDelay) await new Promise(r => setTimeout(r, s.meDelay));
         if (s.meAt == null) s.meAt = s.log.length;
+        if (s.meStatus) return route.fulfill({ status: s.meStatus, json: { error: 'x' } });
         return who ? route.fulfill({ json: { user: { id: who, display_name: `User ${who}`, avatar_url: null, plan: 'free' } } }) : route.fulfill({ status: 401, json: { error: 'unauthenticated' } });
       }
       if (p === '/api/v1/me' && req.method() === 'DELETE') { delete s.accts[who]; s.who = null; return route.fulfill({ status: 204, body: '' }); }
@@ -2858,10 +2859,11 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
   }
 
   // マイカレンダー on the other pages (owner 2026-11-27): /events/ (titles with events + location), /voices/ (titles with
-  // topics), /releases/ and month pages (title chips), a hub (its event location). While guarded (logged in with a
-  // setting, or the account's answer not here yet) titles and location live in page memory only: never in the address
-  // bar or history, localStorage, the account sync or analytics values, whoever chose them; with a setting they start
-  // from it; logout brings the saved filters back; account changes close account-dependent dialogs.
+  // topics), /releases/ and month pages (title chips), a hub (its event location). While guarded (the session marker
+  // set, unless the account answered "no setting"; pending, failed and inconclusive /me included) titles and location
+  // live in page memory only: never in the address bar or history, localStorage, the account sync or analytics values,
+  // whoever chose them; they start from the link, else the setting; other filters behave as always; a later account
+  // change (logout, setting changed, back/forward cache) reloads the page.
   {
     const PLS = { ...LOCAL, 'tcg.voices': JSON.stringify({ game: 'UATCG' }), 'tcg.sel': JSON.stringify(['UNION ARENA']) };
     const hub = (PAGES.find(p => p.js && p.js.hub && p.js.hub.code === 'PTCG') || {}).path;
@@ -2904,6 +2906,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
     const run1 = async (where, p, init, body, opts = {}) => {
       const s = { who: 'uA', accts: ACCTS(), put: 200, log: [], puts: [], ...init };
       if (init.set) s.accts.uA.prefs.personal_calendar = init.set;
+      if (opts.accts) opts.accts(s.accts);
       const { ctx, page } = await open(opts.vp || 'desktop', s, { ls: opts.ls || PLS });
       try { await page.goto(`${BASE}${p}`); await body(page, s); }
       catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
@@ -2912,9 +2915,9 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await ctx.close();
     };
     const marked = page => page.waitForFunction(() => (document.getElementById('myTag') && !document.getElementById('myTag').hidden) || document.getElementById('locLine')?.textContent.includes('マイカレンダー'), null, { timeout: 8000 });
+    // logout reloads the page (a modal dialog may be open: the menu item is clicked from script)
     const logout = async page => {
-      // (a modal dialog may be open: the menu item is clicked from script)
-      await page.evaluate(() => document.querySelector('#userPop [data-acct="logout"]').click());
+      await Promise.all([page.waitForNavigation({ timeout: 8000 }), page.evaluate(() => document.querySelector('#userPop [data-acct="logout"]').click())]);
       await page.waitForFunction(() => window.snUser === null, null, { timeout: 5000 });
       await page.waitForTimeout(500);
     };
@@ -2961,6 +2964,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
           await page.goBack(); await page.waitForTimeout(400);
           v = await pg(page);
           if (JSON.stringify(v.pressed) !== JSON.stringify(before)) fail(where, `Back changed the titles ${JSON.stringify(before)} → ${JSON.stringify(v.pressed)}`);
+          if (await page.locator('#vCal').getAttribute('aria-pressed') !== 'true') fail(where, 'Back did not bring the calendar view back');
           kept(where, v);
         }
         // an account-dependent dialog open on logout closes
@@ -2970,9 +2974,14 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
         await logout(page);
         v = await pg(page);
         if (v.tag || v.loc.includes('マイカレンダー')) fail(where, 'marker after logout');
-        if (v.dlgs.length) fail(where, `dialogs left open after logout ${JSON.stringify(v.dlgs)}`);
+        // (the reload reopens a /voices/ day from its #d= / #t= link, under the saved filters now)
+        const left = v.dlgs.filter(d => !(d === 'vDlg' && /#(d|t)=/.test(v.url)));
+        if (left.length) fail(where, `dialogs left open after logout ${JSON.stringify(left)}`);
         if (p === '/events/' && reqs(s, lo).some(q => q.startsWith('JP-27'))) fail(where, `account location after logout ${JSON.stringify(reqs(s, lo))}`);
-        if (p === '/releases/' && JSON.stringify(v.pressed) !== JSON.stringify([''])) fail(where, `after logout the visitor's すべて should stay ${JSON.stringify(v.pressed)}`);
+        if (p === '/releases/' && JSON.stringify(v.pressed) !== JSON.stringify(['UNION ARENA'])) fail(where, `after logout the saved chips should be back ${JSON.stringify(v.pressed)}`);
+        if (/WS|JP-27|JP-40/.test(v.url)) fail(where, `after logout the address bar carries this visit's choices ${v.url}`);
+        // nothing of the visit (account values mixed with choices) was saved
+        for (const k of ['tcg.ev.filters', 'tcg.voices', 'tcg.sel']) if (/WS|JP-27|JP-40|OPCG|PTCG|MTG/.test(v.ls[k] || '')) fail(where, `${k} holds this visit's titles / location: ${v.ls[k]}`);
       });
       // the account's answer slow: titles / location chosen meanwhile are not written anywhere, before or after it
       await run1(`マイカレンダー ${p} pending`, p, { prefsDelay: 3000 }, async (page, s) => {
@@ -3010,7 +3019,9 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       const where = 'マイカレンダー /releases/ pageshow';
       await marked(page).catch(() => fail(where, 'no marker'));
       s.accts.uA.prefs.personal_calendar = { location: 'JP-27', games: ['UATCG'] };
-      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      // a changed setting reloads the page
+      await Promise.all([page.waitForNavigation({ timeout: 8000 }), page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))])
+        .catch(() => fail(where, 'no reload for a changed setting'));
       await page.waitForFunction(() => [...document.querySelectorAll('#chips [aria-pressed="true"]')].map(b => b.dataset.g).join() === 'UNION ARENA', null, { timeout: 5000 })
         .catch(async () => fail(where, `the new setting was not read ${JSON.stringify((await pg(page)).pressed)}`));
     });
@@ -3038,6 +3049,44 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.waitForTimeout(500);
       if ((await pg(page)).lpl) fail(where, 'landing row shown with account-derived titles');
     });
+    // /me answers 503 with the session marker set: still guarded (memory only)
+    await run1('マイカレンダー /events/ /me 503', '/events/', { meStatus: 503 }, async (page, s) => {
+      const where = 'マイカレンダー /events/ /me 503';
+      await page.waitForTimeout(800);
+      const h0 = (await pg(page)).hist;
+      await page.locator('#games [data-v="WS"]').click(); await page.waitForTimeout(300);
+      const v = await pg(page);
+      kept(where, v);
+      if (v.hist !== h0) fail(where, 'a choice made a history entry');
+    });
+    // a link naming titles and a location wins over the setting; the landing row may link them until either changes
+    await run1('マイカレンダー /events/ link', '/events/?game=WS&pref=JP-14', {}, async (page, s) => {
+      const where = 'マイカレンダー /events/ link';
+      await page.waitForFunction(() => window.snPersonal && window.snPersonal.state() === 'set', null, { timeout: 5000 });
+      await page.waitForTimeout(500);
+      let v = await pg(page);
+      if (JSON.stringify(v.pressed) !== JSON.stringify(['WS'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
+      const after = reqs(s, s.meAt);
+      if (after.length && after.some(q => q !== 'JP-14|WS')) fail(where, `requests ${JSON.stringify(after)}`);
+      if (HAS_LANDING) {
+        if (!v.lpl) fail(where, 'landing row hidden for the link\'s own title and location');
+        await page.locator('#games [data-v="OPCG"]').click();
+        await page.locator('[data-f="pref"], #locBtn').first().click(); await page.locator('#prefDlg [data-pref="JP-13"]').click();
+        await page.waitForTimeout(300);
+        v = await pg(page);
+        if (v.lpl) fail(where, `landing row shown after a title edit and a location pick ${JSON.stringify(v.hrefs.filter(h => /\/events\/[a-z-]+\/[a-z]+\//.test(h)).slice(0, 3))}`);
+      }
+      kept(where, v);
+    });
+    // the account's other /events/ filters (weekday, view) sync while guarded; titles / location do not
+    await run1('マイカレンダー /events/ sync', '/events/', {}, async (page, s) => {
+      const where = 'マイカレンダー /events/ sync';
+      await marked(page).catch(() => fail(where, 'no marker'));
+      await page.waitForTimeout(500);
+      const v = await pg(page);
+      if (!/days=weekend/.test(v.url) || await page.locator('#vList').getAttribute('aria-pressed') !== 'true') fail(where, `account days / view not applied ${v.url}`);
+      kept(where, v, { ...PLS, 'tcg.ev.filters': JSON.stringify({ pref: 'JP-13', game: 'UATCG', days: 'weekend', view: 'list' }) });
+    }, { accts: a => { a.uA.prefs.event_filters = { pref: 'JP-13', game: 'UATCG', days: 'weekend', view: 'list' }; } });
     // none of the liked titles has events: all titles with the account's location and a note, never silently
     await run1('マイカレンダー /events/ no event titles', '/events/', { set: { location: 'JP-27', games: ['MTG'] } }, async (page, s) => {
       const where = 'マイカレンダー /events/ no event titles';
