@@ -265,10 +265,24 @@
     // out), 'off' (login unavailable here), 'none' (logged in, no マイカレンダー), 'set'; get(): the setting while
     // 'set'. save(v) PUTs it (null resets) for the account /me named (x-sn-user: the server answers 409 when the
     // session is another account's now, then /me is checked again) and resolves with the saved value; it rejects
-    // (err.busy on 429, err.changed when the account changed) when nothing was saved.
+    // (err.busy on 429, err.changed when the account changed) when nothing was saved. fresh() resolves with the setting
+    // only after /me names the same account again (another window may have logged out or switched accounts since),
+    // else null; the other pages apply it only through fresh().
     window.snPersonal={
       state(){ return off?'off':me===undefined?'wait':me===null?'out':pc===undefined?(pcFail?'error':'wait'):pc?'set':'none'; },
       get(){ return pc?{location:pc.location, games:pc.games.slice()}:null; },
+      async fresh(){
+        const u=me;
+        if(!u||!pc||!hasMark()){ verify(true); return null; }
+        let r;
+        try{ r=await fetch(API+'/me',{credentials:'same-origin',headers:{accept:'application/json'}}); }catch(e){ return null; }
+        if(r.status===401||r.status===404){ clearMark(); setUser(null); return null; }
+        if(!r.ok) return null;
+        let v; try{ v=(await r.json()).user; }catch(e){ return null; }
+        if(me!==u) return null;
+        if(!v||String(v.id)!==String(u.id)){ setUser(v||null); return null; }
+        return this.get();
+      },
       retry(){ if(me&&pc===undefined){ pcFail=false; ready=false; pcEvent(); start(me); } },
       async save(v){
         const u=me;

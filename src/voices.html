@@ -377,8 +377,9 @@ const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
 if(myBtn&&PS){
   const show=()=>{ myBtn.hidden=!myCal(); };
   document.addEventListener('sn:personal',show); document.addEventListener('sn:user',show); show();
-  myBtn.addEventListener('click',()=>{
-    const c=myCal(); if(!c) return;
+  myBtn.addEventListener('click',async()=>{
+    myBtn.disabled=true; const c=await PS.fresh(); myBtn.disabled=false;
+    if(!c){ show(); return; }
     const game=dataGames.filter(x=>c.games.includes(x));
     commit({game}); track('voices_filter',{key:'game',value:game.join(',')||'all'});
   });

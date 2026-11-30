@@ -2860,21 +2860,25 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
   // a chip click). /events/: its titles with events + location; /voices/: its titles with topics; /releases/ and a
   // month page: its titles with releases there; a hub: its location (「マイカレンダーの地域にする」).
   {
-    const PLS = { ...LOCAL, 'tcg.voices': JSON.stringify({ game: 'UATCG' }), 'tcg.sel': JSON.stringify(['UNION ARENA']) };
+    // (tcg.sel also names a title no catalog has: the releases page drops saved titles without releases)
+    const SEL = ['UNION ARENA', 'テスト用の存在しないタイトル'];
+    const PLS = { ...LOCAL, 'tcg.voices': JSON.stringify({ game: 'UATCG' }), 'tcg.sel': JSON.stringify(SEL) };
     const hub = HAS_EVENTS ? (PAGES.find(p => p.js && p.js.hub && p.js.hub.code === 'PTCG' && p.js.eventsApi) || {}).path : null;
     const month = (PAGES.find(p => /^\/\d{4}-\d{2}\/$/.test(p.path)) || {}).path;
     const SET = ['MTG', 'OPCG', 'PTCG'];
     const topicGames = new Set(VOICE_SNAPS.flatMap(s => s.topics.map(t => t.game)));
+    const distData = p => JSON.parse(/^const DATA = (.*);$/m.exec(fs.readFileSync(path.join(DIST, p, 'index.html'), 'utf8'))[1]);
     const pg = page => page.evaluate(() => ({ url: location.pathname + location.search,
       btn: !!document.getElementById('myBtn') && !document.getElementById('myBtn').hidden, hubBtn: !!document.getElementById('hubMy'),
       loc: document.getElementById('locLine')?.textContent || '',
       pressed: [...document.querySelectorAll('#games [aria-pressed="true"], #chips .chip[aria-pressed="true"]:not(.starchip)')].map(b => b.dataset.v ?? b.dataset.g ?? ''),
+      star: document.querySelector('#chips .starchip')?.getAttribute('aria-pressed') === 'true',
       ls: Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])), gt: window.__gt }));
     const reqs = (s, from = 0) => s.log.slice(from).filter(l => /^GET \/api\/v1\/events(\/days)?\?/.test(l)).map(l => new URL(l.slice(4), 'http://x').searchParams).map(q => `${q.get('pref')}|${q.get('game') || ''}`);
     const answered = page => page.waitForFunction(() => window.snUser !== undefined && (!window.snPersonal || window.snPersonal.state() !== 'wait'), null, { timeout: 8000 });
     // per page: the button, what the page shows before a press (the saved filters), the press, what it must show after
     const PG = {
-      '/events/': { saved: ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
+      '/events/': { saved: () => ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
         after: async (where, page, s, v, lo) => {
           const want = evOrder(SET.filter(c => EVC.includes(c)));
           if (JSON.stringify(v.pressed) !== JSON.stringify(want)) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify(want)})`);
@@ -2886,7 +2890,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
           if (!reqs(s, lo).includes(`JP-27|${want.join(',')}`)) fail(where, `requests after the press ${JSON.stringify(reqs(s, lo))}`);
           if (!v.gt.some(a => a[1] === 'events_filter' && a[2].key === 'pref' && a[2].value === 'JP-27')) fail(where, `analytics ${JSON.stringify(v.gt)}`);
         } },
-      '/releases/': { saved: ['UNION ARENA'], ready: page => page.waitForFunction(() => document.querySelectorAll('#chips .chip').length > 1, null, { timeout: 5000 }) },
+      '/releases/': { saved: p => { const on = SEL.filter(l => distData(p).some(d => d.game === l)); return on.length ? on : ['']; }, ready: page => page.waitForFunction(() => document.querySelectorAll('#chips .chip').length > 1, null, { timeout: 5000 }) },
     };
     const relAfter = mo => async (where, page, s, v) => {
       const want = await page.evaluate(([labels, mo]) => [...new Set(labels.filter(l => DATA.some(d => d.game === l && (!mo || d.date.startsWith(mo)))))], [SET.map(c => NAME[c]), mo]);
@@ -2895,7 +2899,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
     };
     PG['/releases/'].after = relAfter(null);
     if (month) PG[month] = { ...PG['/releases/'], after: relAfter(month.slice(1, 8)) };
-    if (HAS_VOICES) PG['/voices/'] = { saved: ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
+    if (HAS_VOICES) PG['/voices/'] = { saved: () => ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
       after: async (where, page, s, v) => {
         const order = await page.evaluate(() => [...document.querySelectorAll('#games .chip[data-v]')].map(b => b.dataset.v).filter(Boolean));
         const want = order.filter(c => SET.includes(c) && topicGames.has(c));
@@ -2910,7 +2914,8 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       } };
     const run1 = async (where, p, init, body, opts = {}) => {
       const s = { accts: ACCTS(), put: 200, log: [], puts: [], ...init };
-      const { ctx, page } = await open('desktop', s, { ls: PLS, cookie: opts.cookie !== false });
+      if (init.set) s.accts.uA.prefs.personal_calendar = init.set;
+      const { ctx, page } = await open(opts.vp || 'desktop', s, { ls: opts.ls || PLS, cookie: opts.cookie !== false });
       try { await page.goto(`${BASE}${p}`); await PG[p].ready(page); await body(page, s); }
       catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
       for (const b of [...new Set(s.bad)]) fail(where, b);
@@ -2926,23 +2931,76 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
           if (shown(await pg(page))) fail(`マイカレンダー ${p} ${who}`, 'button shown');
         }, { cookie });
       }
+      const btnShown = (where, page) => page.waitForFunction(h => h ? !!document.getElementById('hubMy') : !document.getElementById('myBtn').hidden, !!c.hub, { timeout: 8000 })
+        .catch(() => fail(where, 'button never shown'));
+      // phones: the button sits in the 絞り込み panel
+      const press = async (page, vp) => { if (vp === 'mobile' && !c.hub) await page.locator('#filterBtn').click(); await page.locator(c.hub ? '#hubMy' : '#myBtn').click();
+        // the press asks /me again first
+        await page.waitForFunction(id => { const b = document.getElementById(id); return !b || !b.disabled; }, c.hub ? 'hubMy' : 'myBtn', { timeout: 5000 }); };
       // with a setting: the button, nothing applied until it is pressed, then the normal choice
-      await run1(`マイカレンダー ${p}`, p, { who: 'uA', meDelay: 500 }, async (page, s) => {
-        const where = `マイカレンダー ${p}`;
-        await page.waitForFunction(h => h ? !!document.getElementById('hubMy') : !document.getElementById('myBtn').hidden, !!c.hub, { timeout: 8000 })
-          .catch(() => fail(where, 'button never shown'));
+      for (const vp of Object.keys(VIEWPORTS)) {
+        await run1(`マイカレンダー ${p} ${vp}`, p, { who: 'uA', meDelay: 500 }, async (page, s) => {
+          const where = `マイカレンダー ${p} ${vp}`;
+          await btnShown(where, page);
+          await page.waitForTimeout(300);
+          let v = await pg(page);
+          const saved = c.saved && c.saved(p);
+          if (c.hub ? v.loc.includes('大阪府') : JSON.stringify(v.pressed) !== JSON.stringify(saved)) fail(where, `applied without a press ${JSON.stringify(v.pressed)} (saved ${JSON.stringify(saved)}) "${v.loc}"`);
+          if (/JP-27/.test(v.url) || /JP-27|OPCG|PTCG|MTG/.test(JSON.stringify([v.ls['tcg.ev.filters'], v.ls['tcg.voices'], v.ls['tcg.sel']]))) fail(where, `setting used without a press ${v.url} ${JSON.stringify(v.ls)}`);
+          const lo = s.log.length;
+          await press(page, vp);
+          await page.waitForTimeout(400);
+          v = await pg(page);
+          await c.after(where, page, s, v, lo);
+          if (JSON.stringify(v.ls).includes('personal')) fail(where, 'personal data in localStorage');
+        }, { vp });
+      }
+      // logged out in another window (the session is gone, this page was not told): a press applies nothing and the
+      // button goes
+      await run1(`マイカレンダー ${p} stale`, p, { who: 'uA' }, async (page, s) => {
+        const where = `マイカレンダー ${p} stale`;
+        await btnShown(where, page);
         await page.waitForTimeout(300);
-        let v = await pg(page);
-        if (c.hub ? v.loc.includes('大阪府') : JSON.stringify(v.pressed) !== JSON.stringify(c.saved)) fail(where, `applied without a press ${JSON.stringify(v.pressed)} "${v.loc}"`);
-        if (/JP-27/.test(v.url) || /JP-27|OPCG|PTCG|MTG/.test(JSON.stringify([v.ls['tcg.ev.filters'], v.ls['tcg.voices'], v.ls['tcg.sel']]))) fail(where, `setting used without a press ${v.url} ${JSON.stringify(v.ls)}`);
-        const lo = s.log.length;
-        await page.locator(c.hub ? '#hubMy' : '#myBtn').click();
-        await page.waitForTimeout(300);
-        v = await pg(page);
-        await c.after(where, page, s, v, lo);
-        if (JSON.stringify(v.ls).includes('personal')) fail(where, 'personal data in localStorage');
+        const v0 = await pg(page);
+        s.who = null;
+        await press(page, 'desktop');
+        await page.waitForTimeout(600);
+        const v = await pg(page), keys = ['tcg.ev.filters', 'tcg.voices', 'tcg.sel'];
+        if (v.url !== v0.url || keys.some(k => v.ls[k] !== v0.ls[k]) || JSON.stringify(v.pressed) !== JSON.stringify(v0.pressed) || v.loc.includes('大阪府'))
+          fail(where, `the previous account's setting was applied ${v.url} ${JSON.stringify(v.pressed)} "${v.loc}"`);
+        if (v.gt.length !== v0.gt.length) fail(where, `analytics after the press ${JSON.stringify(v.gt.slice(v0.gt.length))}`);
+        if (shown(v)) fail(where, 'button still shown after the account was found logged out');
       });
     }
+    // a month page applies against the month on screen: move to a month where a title has releases that the page's own
+    // month lacks, then press
+    const monthNav = (() => {
+      for (const p of PAGES.filter(p => /^\/\d{4}-\d{2}\/$/.test(p.path))) {
+        const D = distData(p.path), ym = p.path.slice(1, 8), [y, m] = ym.split('-').map(Number), next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+        const g = REG.find(r => D.some(d => d.game === r.label && d.date.startsWith(next)) && !D.some(d => d.game === r.label && d.date.startsWith(ym)));
+        if (g) return { path: p.path, code: g.code, label: g.label };
+      }
+      return null;
+    })();
+    if (monthNav) await run1(`マイカレンダー ${monthNav.path} next month`, monthNav.path, { who: 'uA', set: { location: null, games: [monthNav.code] } }, async (page, s) => {
+      const where = `マイカレンダー ${monthNav.path} next month`;
+      await page.waitForFunction(() => !document.getElementById('myBtn').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'button never shown'));
+      await page.locator('#nextM').click();
+      await page.locator('#myBtn').click();
+      await page.waitForTimeout(400);
+      const v = await pg(page);
+      if (JSON.stringify(v.pressed) !== JSON.stringify([monthNav.label])) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify([monthNav.label])} from the month on screen)`);
+    }, { ls: { ...PLS, 'tcg.view': JSON.stringify('cal') } });
+    // none of its titles has releases: すべて, and ★ お気に入り ends too (as the すべて chip)
+    await run1('マイカレンダー /releases/ no titles', '/releases/', { who: 'uA', set: { location: null, games: [] } }, async (page, s) => {
+      const where = 'マイカレンダー /releases/ no titles';
+      await page.waitForFunction(() => !document.getElementById('myBtn').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'button never shown'));
+      if (!(await pg(page)).star) fail(where, '★ お気に入り was not on before the press');
+      await page.locator('#myBtn').click();
+      await page.waitForTimeout(400);
+      const v = await pg(page);
+      if (JSON.stringify(v.pressed) !== JSON.stringify(['']) || v.star || v.ls['tcg.starOnly'] !== 'false') fail(where, `chips ${JSON.stringify(v.pressed)}, ★ ${v.star}, tcg.starOnly ${v.ls['tcg.starOnly']}`);
+    }, { ls: { ...PLS, 'tcg.starOnly': 'true' } });
   }
 }
 

@@ -773,16 +773,18 @@ document.getElementById('chips').addEventListener('click',e=>{
 });
 // マイカレンダー (LOGIN builds; /releases/ and month pages): shown while the account has a setting (src/corner.html
 // window.snPersonal); pressing it is the same choice as picking the chips of its titles with releases here (a month
-// page: in its month; none: すべて)
+// page: in the month on screen; none: すべて, which also ends ★ お気に入り)
 const myBtn=document.getElementById('myBtn'), PS=window.snPersonal;
 const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
 if(myBtn&&PS&&!HUB&&!(PAGE&&PAGE.game)){
   const show=()=>{ myBtn.hidden=!myCal(); };
   document.addEventListener('sn:personal',show); document.addEventListener('sn:user',show); show();
-  myBtn.addEventListener('click',()=>{
-    const c=myCal(); if(!c) return;
-    const here=g=>PAGE&&PAGE.month?DATA.some(d=>d.game===g&&d.date.startsWith(PAGE.month)):!!counts[g];
+  myBtn.addEventListener('click',async()=>{
+    myBtn.disabled=true; const c=await PS.fresh(); myBtn.disabled=false;
+    if(!c){ show(); return; }
+    const here=g=>PAGE&&PAGE.month?DATA.some(d=>d.game===g&&d.date.startsWith(state.month)):!!counts[g];
     const on=[...new Set(c.games.map(x=>REG_LABELS[x]).filter(g=>g&&here(g)))];
+    if(!on.length){ state.starOnly=false; store.set('tcg.starOnly',false); }
     state.sel=new Set(on); store.set('tcg.sel',on); on.forEach(g=>track('filter_game',{game:g, on:true})); render();
   });
 }
@@ -1275,8 +1277,10 @@ function evPart(k){
 }
 // the location in effect changed: its line, the counts and an open day dialog follow
 function locChanged(){ renderLoc(); render(); if(dlg.open&&dlgDay) openDay(dlgDay,true); }
-// マイカレンダー (LOGIN builds): its location, while the account has a setting with one
+// マイカレンダー (LOGIN builds): its location, while the account has a setting with one; myBusy: a press is waiting for
+// /me (the line may re-render meanwhile)
 const myLoc = () => { const c=myCal(); return c&&c.location&&EVH.isLoc(c.location)?c.location:''; };
+let myBusy=false;
 function renderLoc(){
   const el=document.getElementById('locLine');
   if(!EVH){ el.hidden=true; return; }
@@ -1284,7 +1288,7 @@ function renderLoc(){
   el.innerHTML=(evPref
     ? `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog" aria-label="イベントの地域: ${esc(name)}（変更）">📍${esc(name)}<small>変更</small></button><span>の${esc(HUB.short)}イベント数を日ごとに表示</span>`
     : `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog">📍地域を選ぶ</button><span>選ぶと日ごとのイベント数を表示します</span>`)
-    +(ml&&(ml!==evPref||evGuess)?'<button type="button" class="chip mybtn" id="hubMy">マイカレンダーの地域にする</button>':'');
+    +(ml&&(ml!==evPref||evGuess)?`<button type="button" class="chip mybtn" id="hubMy"${myBusy?' disabled':''}>マイカレンダーの地域にする</button>`:'');
   el.hidden=false;
 }
 if(EVH){
@@ -1295,7 +1299,13 @@ if(EVH){
     document.getElementById('hubLoc').focus();
   };
   document.getElementById('locLine').addEventListener('click',e=>{
-    if(e.target.closest('#hubMy')){ const c=myLoc(); if(c) pick(c); return; }
+    const mb=e.target.closest('#hubMy');
+    if(mb){
+      if(myBusy) return;
+      myBusy=true; mb.disabled=true;
+      PS.fresh().then(c=>{ myBusy=false; const l=c&&c.location&&EVH.isLoc(c.location)?c.location:''; if(l) pick(l); else renderLoc(); });
+      return;
+    }
     if(!e.target.closest('#hubLoc')) return;
     EVH.open({current:()=>evGuess?'':evPref, onPick:pick});
   });
