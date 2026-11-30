@@ -191,6 +191,17 @@ async function headerProblem(page, width) {
   return '';
 }
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+// Every context and resize goes through this guard: a width outside --viewport throws instead of running (phone widths are <= 760).
+const widthClass = w => w <= 760 ? 'mobile' : 'desktop';
+const guardWidth = w => { if (!RUN(widthClass(w))) throw new Error(`width ${w} is not in --viewport ${VIEWPORT_SEL}; gate this case with RUN('${widthClass(w)}')`); };
+const wrapPage = page => { const set = page.setViewportSize.bind(page); page.setViewportSize = s => { guardWidth(s.width); return set(s); }; return page; };
+const newContext0 = browser.newContext.bind(browser);
+browser.newContext = async (o = {}) => {
+  guardWidth((o.viewport || { width: 1280 }).width);
+  const ctx = await newContext0(o), newPage0 = ctx.newPage.bind(ctx);
+  ctx.newPage = async () => wrapPage(await newPage0());
+  return ctx;
+};
 
 for (const [vp, opt] of VPS) {
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
@@ -2057,13 +2068,13 @@ if (HAS_EVENTS && RUN('desktop')) {
   // いま話題 as cards (as on /): a snapshot of today with five topics of the hub's game; >= 3 columns at 1366, one on
   // phones (also at 280px), one link per card named by its title, no game chip, 新 on the new topic, the runtime font,
   // equal heights per row; a snapshot over 7 days old hides the section
-  if (HAS_VOICES && RUN('desktop')) {
+  if (HAS_VOICES) {
     const where = 'hub いま話題 cards';
     const st5 = ['new', 'continuing', 'cooling', 'new', 'continuing'];
     const fx = st5.map((status, i) => ({ id: `fx-now-${i}`, game: code, title: `カード${i}の話題（検証用）`, summary: '要約'.repeat(20 + i * 8), attitude: ['positive', 'negative', 'mixed', 'neutral', 'positive'][i],
       status, first_seen: status === 'new' ? TODAY : addDay(TODAY, -3), voices: [], share: { positive: 1, negative: 1, neutral: 1 }, volume: 'mid', reacting_to: null, source: 'grok-app' }));
     let snapDate = TODAY;
-    const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+    const ctx = await browser.newContext({ viewport: { width: RUN('desktop') ? 1366 : 390, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
     const page = await ctx.newPage(), bad = [];
     await page.clock.setFixedTime(new Date(`${TODAY}T12:00:00+09:00`));
     page.on('pageerror', e => bad.push(`pageerror: ${e.message}`));
@@ -2091,10 +2102,12 @@ if (HAS_EVENTS && RUN('desktop')) {
     };
     try {
       await page.goto(BASE + pick.path, { waitUntil: 'networkidle' });
-      ok(await state(), 1366, 3, 5);
-      for (const scheme of ['light', 'dark']) { await page.emulateMedia({ colorScheme: scheme }); await page.locator('#hubTopics').screenshot({ path: path.join(OUT, `hub-topics-1366${scheme === 'dark' ? '-dark' : ''}.png`) }); }
-      await page.emulateMedia({ colorScheme: 'light' });
-      for (const w of [390, 280]) {
+      if (RUN('desktop')) {
+        ok(await state(), 1366, 3, 5);
+        for (const scheme of ['light', 'dark']) { await page.emulateMedia({ colorScheme: scheme }); await page.locator('#hubTopics').screenshot({ path: path.join(OUT, `hub-topics-1366${scheme === 'dark' ? '-dark' : ''}.png`) }); }
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+      for (const w of [390, 280].filter(w => RUN(widthClass(w)))) {
         await page.setViewportSize({ width: w, height: 844 });
         ok(await state(), w, 1, 1);
         if (w === 390) await page.locator('#hubTopics').screenshot({ path: path.join(OUT, 'hub-topics-390.png') });
@@ -2146,7 +2159,7 @@ if (HAS_EVENTS && RUN('desktop')) {
 // vol. numbers kept, prices on the right), events one collapsible row per game (closed when the day has several, open
 // when one), zero days without a count; 発売 left, イベント and いま話題 stacked on the right from 901px, one column
 // below; no sideways scroll at 1366 / 1024 / 390 / 280 in both themes. Made-up releases replace the build's.
-if (HAS_EVENTS && RUN('desktop')) {
+if (HAS_EVENTS) {
   const where = 'home layout A';
   const day = n => new Date(Date.parse(`${TODAY}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
   const D2 = day(2);
@@ -2160,7 +2173,7 @@ if (HAS_EVENTS && RUN('desktop')) {
   const evs = [['a1', 'OPCG', TODAY], ['a2', 'OPCG', TODAY], ['a3', 'PTCG', TODAY], ['a4', 'OPCG', D2]].map(([id, code, d]) => ({ id, name: `テスト大会 ${id}`, game_code: code, game_codes: [code],
     starts_on: d, time_precision: 'datetime', starts_at: `${d}T18:00:00+09:00`, timezone: 'Asia/Tokyo', attendance_mode: 'offline', venue: { name: `店 ${id}` }, source_url: 'https://example.com/', event_status: 'scheduled' }));
   const sameMonth = D2.slice(0, 7) === TODAY.slice(0, 7);
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const ctx = await browser.newContext({ viewport: { width: RUN('desktop') ? 1366 : 390, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const page = await ctx.newPage();
   await page.clock.setFixedTime(new Date(`${TODAY}T12:00:00+09:00`));
   const bad = [];
@@ -2185,77 +2198,80 @@ if (HAS_EVENTS && RUN('desktop')) {
     await page.evaluate(() => { localStorage.clear(); localStorage.setItem('tcg.ev.filters', JSON.stringify({ pref: 'JP-13' })); localStorage.setItem('tcg.stars', JSON.stringify(['ifxb3', 'ifxb1'])); });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForFunction(() => !document.getElementById('wkStrip').textContent.includes('…') && !document.querySelector('#wkPanel .sk'), null, { timeout: 5000 }).catch(() => {});
-    // today: one title; the two スペシャルセット share a subheading, the bare title name stays, vol.2 stays
-    const full = (s, x) => `${s} ${x}`;
-    const want1 = [['DIVINE CROSS', 'DIVINE CROSS', [{ series: 'スペシャルセット 2026年 夏', rows: [['りっく☆じあ〜す', full('DIVINE CROSS スペシャルセット 2026年 夏', 'りっく☆じあ〜す')], ['刹那にかける恋はなび', full('DIVINE CROSS スペシャルセット 2026年 夏', '刹那にかける恋はなび')]] },
-      ['ワナクリ２', 'DIVINE CROSS ワナクリ２'], ['七つの大罪 黙示録の四騎士 vol.2', 'DIVINE CROSS 七つの大罪 黙示録の四騎士 vol.2'], ['DIVINE CROSS', 'DIVINE CROSS']]]];
-    const r1 = await rows();
-    if (JSON.stringify(r1) !== JSON.stringify(want1)) fail(where, `same-series day ${JSON.stringify(r1)}`);
-    const lay = await page.evaluate(() => {
-      const R = s => document.querySelector(s)?.getBoundingClientRect(), rel = R('#wkPanel .rel'), evb = R('#wkPanel .evb'), vt = R('#vtr'), h1 = R('.hbar'), strip = R('#wkStrip');
-      const prices = [...document.querySelectorAll('#wkPanel .pk')].filter(p => p.querySelector('.pr')).map(p => p.getBoundingClientRect().right - p.querySelector('.pr').getBoundingClientRect().right);
-      const tabs = [...document.querySelectorAll('#wkStrip [role="tab"]')].map(t => [t.dataset.rel, t.dataset.ev, !!t.querySelector('.cr:not(.u)'), !!t.querySelector('.ce:not(.u)')]);
-      const ops = [...document.querySelectorAll('#evBody .gcol')].map(c => [c.getAttribute('aria-label'), c.querySelector('.gt').getAttribute('aria-expanded'), !c.querySelector('.gb').hidden]);
-      return { side: rel && evb && evb.left > rel.right, ratio: rel && evb && rel.width / (rel.width + evb.width), under: !vt || (Math.abs(vt.left - evb.left) < 2 && vt.top > evb.bottom),
-        beside: strip.left > h1.right && strip.top < h1.bottom, prices: Math.max(...prices), tabs, ops,
-        legend: document.getElementById('wkLg').textContent, foot: (d => d && { open: d.open, tools: !!document.querySelector('.sitenav > div b')?.textContent.includes('ツール'), note: !!document.querySelector('.sitenav .sitenote')?.getClientRects().length })(document.querySelector('.sitenav details.sitemore')) };
-    });
-    if (!lay.side || !(lay.ratio > 0.55 && lay.ratio < 0.65)) fail(where, `1366: 発売 / イベント not side by side at ~60% (${lay.ratio})`);
-    if (!lay.under) fail(where, '1366: いま話題 not under イベント');
-    if (!lay.beside) fail(where, '1366: the strip is not beside the date');
-    if (!(lay.prices < 12)) fail(where, `prices not right-aligned (${lay.prices}px from the row end)`);
-    // zero days: no badge; a count only above 0
-    if (lay.tabs.some(([r, e, cr, ce]) => cr !== (+r > 0) || (e !== '' && e !== '–' && ce !== (+e > 0)))) fail(where, `strip badges ${JSON.stringify(lay.tabs)}`);
-    if (lay.tabs[1][0] !== '0' || lay.tabs[0][0] !== '5') fail(where, `strip counts ${JSON.stringify(lay.tabs)}`);
-    if (lay.legend !== '発売数イベント数（すべて）') fail(where, `legend "${lay.legend}"`);
-    if (JSON.stringify(lay.ops) !== JSON.stringify([['ONE PIECE', 'false', false], ['ポケモンカード', 'false', false]])) fail(where, `event rows not closed at first ${JSON.stringify(lay.ops)}`);
-    if (!lay.foot || lay.foot.open || !lay.foot.tools || !lay.foot.note) fail(where, `footer ${JSON.stringify(lay.foot)}`);
-    // a row opens and closes; it stays open across a re-render
-    const tog = page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt');
-    await tog.click();
-    if (await tog.getAttribute('aria-expanded') !== 'true' || await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .ev').count() !== 1 || !(await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .ev').isVisible())) fail(where, 'event row did not open');
-    await page.evaluate(() => document.dispatchEvent(new CustomEvent('sn:prefs')));
-    if (await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt').getAttribute('aria-expanded') !== 'true') fail(where, 'event row closed by a re-render');
-    await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt').click();
-    if (await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gb').isVisible()) fail(where, 'event row did not close');
-    // a day without releases: 発売 one line across the top with the strip's next release day, いま話題 (wider) left of イベント
-    await page.locator('#wkT1').click();
-    const e0 = await page.evaluate(() => {
-      const R = s => document.querySelector(s)?.getBoundingClientRect(), rel = R('#wkPanel .rel'), evb = R('#wkPanel .evb'), vt = R('#vtr'), hg = R('.hgrid');
-      const vtOn = !!vt && !document.getElementById('vtr').hidden;
-      return { one: !!document.querySelector('#wkPanel .rel0') && rel.height < 80 && Math.abs(rel.width - hg.width) < 2, nx: document.querySelector('#wkPanel .nx')?.textContent ?? null,
-        vtOn, beside: vtOn ? Math.abs(vt.top - evb.top) < 2 && vt.right < evb.left && vt.width > evb.width : Math.abs(evb.width - hg.width) < 2,
-        topics: document.querySelectorAll('#vtBody .vt').length };
-    });
-    const t2 = await page.locator('#wkT2').getAttribute('aria-label');
-    const n2 = /発売(\d+)件/.exec(t2)?.[1], md2 = /^(\d+)月(\d+)日\(([^)]+)\)/.exec(t2);
-    if (!e0.one || e0.nx !== `次の発売 ${md2[1]}/${md2[2]}(${md2[3]})・${n2}件 ›`) fail(where, `no-release day: 発売 line ${JSON.stringify(e0)} (next ${t2})`);
-    if (!e0.beside) fail(where, `no-release day: いま話題 / イベント layout ${JSON.stringify(e0)}`);
-    await page.locator('#wkPanel .nx').click();
-    if (await page.locator('#wkT2').getAttribute('aria-selected') !== 'true' || await page.evaluate(() => document.activeElement?.id) !== 'wkT2') fail(where, 'no-release day: 次の発売 did not select that day');
-    if (await page.locator('#wkPanel .rel0').count() || (e0.vtOn && await page.locator('#vtBody .vt').count() > 5)) fail(where, 'a day with releases kept the no-release layout');
-    await page.locator('#wkT0').click();
-    // the multi-title day: the favourites (two titles; one of them a series member) grouped first, then the rest;
-    // series subheadings per part; Vol.2 kept
-    await page.locator('#wkT2').click();
-    await page.waitForFunction(() => !document.querySelector('#wkPanel .sk'), null, { timeout: 5000 }).catch(() => {});
-    const r2 = await rows();
-    const want2 = [['UNION ARENA', 'UNION ARENA', [['ブースターパック 〈物語〉シリーズ Vol.2【EX18BT】', 'UNION ARENA ブースターパック 〈物語〉シリーズ Vol.2【EX18BT】']]],
-      ['ポケモンカード', 'ポケモンカード', [['拡張パック「ハドウシーカー」', '拡張パック「ハドウシーカー」']]],
-      ['UNION ARENA', 'UNION ARENA', [['ブースターパック D.Gray-man【UA58BT】', 'UNION ARENA ブースターパック D.Gray-man【UA58BT】']]],
-      ['アニマルカードゲーム', 'アニマルカードゲーム', [{ series: '構築済みトライアルデッキ', rows: [['「狸の宴」', '構築済みトライアルデッキ 「狸の宴」'], ['「狼の夜」', '構築済みトライアルデッキ 「狼の夜」']] }]]];
-    if (JSON.stringify(r2) !== JSON.stringify(want2)) fail(where, `multi-title day ${JSON.stringify(r2)}`);
-    const starOrder = await page.evaluate(() => [...document.querySelectorAll('#wkPanel .pk')].map(p => p.classList.contains('on') ? 1 : 0).join(''));
-    if (starOrder !== '11000') fail(where, `favourites not all first: ${starOrder}`);
-    const dd = await page.evaluate(() => [...document.querySelectorAll('#wkPanel .blk-h .dd')].map(e => e.textContent));
-    if (dd.length !== 2 || !dd.every(t => t.startsWith(`${+D2.slice(5, 7)}/${+D2.slice(8)}(`))) fail(where, `other day not named in the headings ${JSON.stringify(dd)}`);
-    if (sameMonth) {
-      const one = await page.evaluate(() => [...document.querySelectorAll('#evBody .gcol')].map(c => [c.getAttribute('aria-label'), c.querySelector('.gt').getAttribute('aria-expanded')]));
-      if (JSON.stringify(one) !== JSON.stringify([['ONE PIECE', 'true']])) fail(where, `a day's one game is not open ${JSON.stringify(one)}`);
+    if (RUN('desktop')) {
+      // today: one title; the two スペシャルセット share a subheading, the bare title name stays, vol.2 stays
+      const full = (s, x) => `${s} ${x}`;
+      const want1 = [['DIVINE CROSS', 'DIVINE CROSS', [{ series: 'スペシャルセット 2026年 夏', rows: [['りっく☆じあ〜す', full('DIVINE CROSS スペシャルセット 2026年 夏', 'りっく☆じあ〜す')], ['刹那にかける恋はなび', full('DIVINE CROSS スペシャルセット 2026年 夏', '刹那にかける恋はなび')]] },
+        ['ワナクリ２', 'DIVINE CROSS ワナクリ２'], ['七つの大罪 黙示録の四騎士 vol.2', 'DIVINE CROSS 七つの大罪 黙示録の四騎士 vol.2'], ['DIVINE CROSS', 'DIVINE CROSS']]]];
+      const r1 = await rows();
+      if (JSON.stringify(r1) !== JSON.stringify(want1)) fail(where, `same-series day ${JSON.stringify(r1)}`);
+      const lay = await page.evaluate(() => {
+        const R = s => document.querySelector(s)?.getBoundingClientRect(), rel = R('#wkPanel .rel'), evb = R('#wkPanel .evb'), vt = R('#vtr'), h1 = R('.hbar'), strip = R('#wkStrip');
+        const prices = [...document.querySelectorAll('#wkPanel .pk')].filter(p => p.querySelector('.pr')).map(p => p.getBoundingClientRect().right - p.querySelector('.pr').getBoundingClientRect().right);
+        const tabs = [...document.querySelectorAll('#wkStrip [role="tab"]')].map(t => [t.dataset.rel, t.dataset.ev, !!t.querySelector('.cr:not(.u)'), !!t.querySelector('.ce:not(.u)')]);
+        const ops = [...document.querySelectorAll('#evBody .gcol')].map(c => [c.getAttribute('aria-label'), c.querySelector('.gt').getAttribute('aria-expanded'), !c.querySelector('.gb').hidden]);
+        return { side: rel && evb && evb.left > rel.right, ratio: rel && evb && rel.width / (rel.width + evb.width), under: !vt || (Math.abs(vt.left - evb.left) < 2 && vt.top > evb.bottom),
+          beside: strip.left > h1.right && strip.top < h1.bottom, prices: Math.max(...prices), tabs, ops,
+          legend: document.getElementById('wkLg').textContent, foot: (d => d && { open: d.open, tools: !!document.querySelector('.sitenav > div b')?.textContent.includes('ツール'), note: !!document.querySelector('.sitenav .sitenote')?.getClientRects().length })(document.querySelector('.sitenav details.sitemore')) };
+      });
+      if (!lay.side || !(lay.ratio > 0.55 && lay.ratio < 0.65)) fail(where, `1366: 発売 / イベント not side by side at ~60% (${lay.ratio})`);
+      if (!lay.under) fail(where, '1366: いま話題 not under イベント');
+      if (!lay.beside) fail(where, '1366: the strip is not beside the date');
+      if (!(lay.prices < 12)) fail(where, `prices not right-aligned (${lay.prices}px from the row end)`);
+      // zero days: no badge; a count only above 0
+      if (lay.tabs.some(([r, e, cr, ce]) => cr !== (+r > 0) || (e !== '' && e !== '–' && ce !== (+e > 0)))) fail(where, `strip badges ${JSON.stringify(lay.tabs)}`);
+      if (lay.tabs[1][0] !== '0' || lay.tabs[0][0] !== '5') fail(where, `strip counts ${JSON.stringify(lay.tabs)}`);
+      if (lay.legend !== '発売数イベント数（すべて）') fail(where, `legend "${lay.legend}"`);
+      if (JSON.stringify(lay.ops) !== JSON.stringify([['ONE PIECE', 'false', false], ['ポケモンカード', 'false', false]])) fail(where, `event rows not closed at first ${JSON.stringify(lay.ops)}`);
+      if (!lay.foot || lay.foot.open || !lay.foot.tools || !lay.foot.note) fail(where, `footer ${JSON.stringify(lay.foot)}`);
+      // a row opens and closes; it stays open across a re-render
+      const tog = page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt');
+      await tog.click();
+      if (await tog.getAttribute('aria-expanded') !== 'true' || await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .ev').count() !== 1 || !(await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .ev').isVisible())) fail(where, 'event row did not open');
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('sn:prefs')));
+      if (await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt').getAttribute('aria-expanded') !== 'true') fail(where, 'event row closed by a re-render');
+      await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gt').click();
+      if (await page.locator('#evBody .gcol[aria-label="ポケモンカード"] .gb').isVisible()) fail(where, 'event row did not close');
+      // a day without releases: 発売 one line across the top with the strip's next release day, いま話題 (wider) left of イベント
+      await page.locator('#wkT1').click();
+      const e0 = await page.evaluate(() => {
+        const R = s => document.querySelector(s)?.getBoundingClientRect(), rel = R('#wkPanel .rel'), evb = R('#wkPanel .evb'), vt = R('#vtr'), hg = R('.hgrid');
+        const vtOn = !!vt && !document.getElementById('vtr').hidden;
+        return { one: !!document.querySelector('#wkPanel .rel0') && rel.height < 80 && Math.abs(rel.width - hg.width) < 2, nx: document.querySelector('#wkPanel .nx')?.textContent ?? null,
+          vtOn, beside: vtOn ? Math.abs(vt.top - evb.top) < 2 && vt.right < evb.left && vt.width > evb.width : Math.abs(evb.width - hg.width) < 2,
+          topics: document.querySelectorAll('#vtBody .vt').length };
+      });
+      const t2 = await page.locator('#wkT2').getAttribute('aria-label');
+      const n2 = /発売(\d+)件/.exec(t2)?.[1], md2 = /^(\d+)月(\d+)日\(([^)]+)\)/.exec(t2);
+      if (!e0.one || e0.nx !== `次の発売 ${md2[1]}/${md2[2]}(${md2[3]})・${n2}件 ›`) fail(where, `no-release day: 発売 line ${JSON.stringify(e0)} (next ${t2})`);
+      if (!e0.beside) fail(where, `no-release day: いま話題 / イベント layout ${JSON.stringify(e0)}`);
+      await page.locator('#wkPanel .nx').click();
+      if (await page.locator('#wkT2').getAttribute('aria-selected') !== 'true' || await page.evaluate(() => document.activeElement?.id) !== 'wkT2') fail(where, 'no-release day: 次の発売 did not select that day');
+      if (await page.locator('#wkPanel .rel0').count() || (e0.vtOn && await page.locator('#vtBody .vt').count() > 5)) fail(where, 'a day with releases kept the no-release layout');
+      await page.locator('#wkT0').click();
+      // the multi-title day: the favourites (two titles; one of them a series member) grouped first, then the rest;
+      // series subheadings per part; Vol.2 kept
+      await page.locator('#wkT2').click();
+      await page.waitForFunction(() => !document.querySelector('#wkPanel .sk'), null, { timeout: 5000 }).catch(() => {});
+      const r2 = await rows();
+      const want2 = [['UNION ARENA', 'UNION ARENA', [['ブースターパック 〈物語〉シリーズ Vol.2【EX18BT】', 'UNION ARENA ブースターパック 〈物語〉シリーズ Vol.2【EX18BT】']]],
+        ['ポケモンカード', 'ポケモンカード', [['拡張パック「ハドウシーカー」', '拡張パック「ハドウシーカー」']]],
+        ['UNION ARENA', 'UNION ARENA', [['ブースターパック D.Gray-man【UA58BT】', 'UNION ARENA ブースターパック D.Gray-man【UA58BT】']]],
+        ['アニマルカードゲーム', 'アニマルカードゲーム', [{ series: '構築済みトライアルデッキ', rows: [['「狸の宴」', '構築済みトライアルデッキ 「狸の宴」'], ['「狼の夜」', '構築済みトライアルデッキ 「狼の夜」']] }]]];
+      if (JSON.stringify(r2) !== JSON.stringify(want2)) fail(where, `multi-title day ${JSON.stringify(r2)}`);
+      const starOrder = await page.evaluate(() => [...document.querySelectorAll('#wkPanel .pk')].map(p => p.classList.contains('on') ? 1 : 0).join(''));
+      if (starOrder !== '11000') fail(where, `favourites not all first: ${starOrder}`);
+      const dd = await page.evaluate(() => [...document.querySelectorAll('#wkPanel .blk-h .dd')].map(e => e.textContent));
+      if (dd.length !== 2 || !dd.every(t => t.startsWith(`${+D2.slice(5, 7)}/${+D2.slice(8)}(`))) fail(where, `other day not named in the headings ${JSON.stringify(dd)}`);
+      if (sameMonth) {
+        const one = await page.evaluate(() => [...document.querySelectorAll('#evBody .gcol')].map(c => [c.getAttribute('aria-label'), c.querySelector('.gt').getAttribute('aria-expanded')]));
+        if (JSON.stringify(one) !== JSON.stringify([['ONE PIECE', 'true']])) fail(where, `a day's one game is not open ${JSON.stringify(one)}`);
+      }
+      await page.locator('#wkT0').click();
     }
     await page.locator('#wkT0').click();
     // widths and themes: no sideways scroll; one column below 901px
-    for (const w of [1366, 1024, 390, 280]) {
+    for (const w of [1366, 1024, 390, 280].filter(w => RUN(widthClass(w)))) {
       await page.setViewportSize({ width: w, height: 900 });
       for (const scheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: scheme });
@@ -2270,12 +2286,14 @@ if (HAS_EVENTS && RUN('desktop')) {
       }
     }
     await page.emulateMedia({ colorScheme: 'light' });
-    // without a location: the イベント block is one 地域を設定 button
-    await page.setViewportSize({ width: 1366, height: 900 });
-    await page.evaluate(() => localStorage.removeItem('tcg.ev.filters'));
-    await page.reload({ waitUntil: 'networkidle' });
-    if (await page.locator('#evBody').evaluate(e => e.textContent + '|' + e.querySelectorAll('button').length) !== '地域を設定|1') fail(where, 'no location: not one 地域を設定 button');
-    await page.screenshot({ path: path.join(OUT, 'home-a-1366-nopref.png'), fullPage: true });
+    if (RUN('desktop')) {
+      // without a location: the イベント block is one 地域を設定 button
+      await page.setViewportSize({ width: 1366, height: 900 });
+      await page.evaluate(() => localStorage.removeItem('tcg.ev.filters'));
+      await page.reload({ waitUntil: 'networkidle' });
+      if (await page.locator('#evBody').evaluate(e => e.textContent + '|' + e.querySelectorAll('button').length) !== '地域を設定|1') fail(where, 'no location: not one 地域を設定 button');
+      await page.screenshot({ path: path.join(OUT, 'home-a-1366-nopref.png'), fullPage: true });
+    }
   } catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
   for (const b of [...new Set(bad)]) fail(where, b);
   console.log(`  ${where.padEnd(22)} checked`);
@@ -2937,7 +2955,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
         await run1(`マイカレンダー ${p} ${who}`, p, init, async (page, s) => {
           await answered(page); await page.waitForTimeout(300);
           if (shown(await pg(page))) fail(`マイカレンダー ${p} ${who}`, 'button shown');
-        }, { cookie });
+        }, { cookie, vp: RUN('desktop') ? 'desktop' : 'mobile' });
       }
       const btnShown = (where, page) => page.waitForFunction(h => h ? !!document.getElementById('hubMy') : !document.getElementById('myBtn').hidden, !!c.hub, { timeout: 8000 })
         .catch(() => fail(where, 'button never shown'));
