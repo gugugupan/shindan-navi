@@ -592,8 +592,11 @@ function renderSet(){
 // draft: the dialog's titles; edited: the visitor touched them (else confirming keeps whatever is saved, which account
 // sync may change while the dialog is open). In the account's dialog the location is part of the draft too (draftLoc,
 // '' = none), and both go to the account only through この内容で保存. dlgMode / dlgUser: the mode and account the
-// dialog was opened for (another account closes it); dlgId: which opening a pending save belongs to.
-let draft=[], edited=false, draftLoc='', dlgMode='local', dlgUser='', dlgId=0, saving=false, delArm=false;
+// dialog was opened for (another account closes it); dlgId: which opening a pending save belongs to. delArm: the
+// first マイカレンダーを削除 press asked (any edit, a failed delete or closing disarms it); delLast: the event time of
+// the last press of that button, counted or not, key repeats included.
+let draft=[], edited=false, draftLoc='', dlgMode='local', dlgUser='', dlgId=0, saving=false, delArm=false, delLast=-1e9;
+const disarm = () => { if(delArm){ delArm=false; $('hsMsg').textContent=''; } };
 function initDraft(){
   draft=homeSel(); dlgMode=mode(); dlgUser=userId();
   // マイカレンダー: its own location; no setting yet: what the page shows now
@@ -671,10 +674,11 @@ async function saveAcct(reset){
   try{
     await PS.save(v);
     saving=false;
-    if(mine()){ closeSet(); $('hsBtn').focus(); } else if($('hsDlg').open) renderSetDlg();
+    // reopened while saving (no edits possible then): the draft read before the answer is stale
+    if(mine()){ closeSet(); $('hsBtn').focus(); } else if($('hsDlg').open){ initDraft(); renderSetDlg(); }
     status(reset ? 'マイカレンダーを削除しました' : '保存しました');
   }catch(e){
-    saving=false;
+    saving=false; delArm=false;
     if(e&&e.changed){ closeSet(); status('アカウントが切り替わったため、保存しませんでした'); return; }
     const t = e&&e.busy ? '混み合っています。1 分ほどおいて、もう一度保存してください。' : '保存できませんでした。通信状況を確認して、もう一度保存してください。';
     // the pressed button was disabled while saving: focus goes back to it with the message
@@ -787,7 +791,7 @@ function openLoc(back){
   if(!metaAsked){ metaAsked=true; api('/events/meta').then(m=>{ meta=m; LOC.refresh(); },()=>{}); }
   // the account's dialog: the pick only changes its draft (saved with the titles, dropped on cancel)
   if($('hsDlg').open&&dlgMode==='acct'){
-    LOC.open({current:()=>draftLoc, counts:locCounts, onPick:c=>{ if(draftLoc!==c){ draftLoc=c; edited=true; renderSetDlg(); } (back||$('hsLocBtn'))?.focus(); }});
+    LOC.open({current:()=>draftLoc, counts:locCounts, onPick:c=>{ if(draftLoc!==c){ draftLoc=c; edited=true; disarm(); renderSetDlg(); } (back||$('hsLocBtn'))?.focus(); }});
     return;
   }
   if(mode()!=='local') return;
@@ -884,7 +888,10 @@ $('hsDlg').addEventListener('click',e=>{
   if(e.target.closest('#hsRetry')){ PS.retry(); return; }
   if(dlgMode==='pending'||saving) return;
   if(e.target.closest('#hsReset')){
+    // a press within 600 ms of the previous one (a double click / tap, key repeat) never confirms and restarts the wait
+    const quick=e.timeStamp-delLast<600; delLast=e.timeStamp;
     if(!delArm){ delArm=true; $('hsMsg').textContent='もう一度押すと、このアカウントのマイカレンダーを削除します。'; renderSetDlg(); $('hsReset').focus(); return; }
+    if(quick||e.detail>1) return;
     saveAcct(true); return;
   }
   if(e.target.closest('#hsOk')){ if(dlgMode==='acct'){ saveAcct(false); return; } if(mode()==='local') applySet(); closeSet(); $('hsBtn').focus(); return; }
@@ -893,9 +900,12 @@ $('hsDlg').addEventListener('click',e=>{
   const c=e.target.closest('[data-t]');
   if(!c) return;
   const t=c.dataset.t;
-  draft = !t ? [] : draft.includes(t) ? draft.filter(x=>x!==t) : [...draft,t]; edited=true;
+  draft = !t ? [] : draft.includes(t) ? draft.filter(x=>x!==t) : [...draft,t]; edited=true; disarm();
   renderSetDlg();
 });
+// a held Enter repeats the click: never a confirmation
+$('hsReset').addEventListener('keydown',e=>{ if(e.repeat&&(e.key==='Enter'||e.key===' ')){ e.preventDefault(); delLast=e.timeStamp; } });
+$('hsDlg').addEventListener('close',()=>{ delArm=false; });
 // logged in, corner.html replaces the local favourites / saved filters with the account's: re-read them
 document.addEventListener('sn:prefs',()=>{
   readStars(); renderAll(); loadEvents(); if(LOC) LOC.refresh();

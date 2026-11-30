@@ -2502,7 +2502,8 @@ if (HAS_EVENTS) {
 // /me and the prefs answered, and goes on logout, account deletion and a late answer of the previous account; the
 // dialog's titles and location are one draft (cancel / Esc drop both) saved by one PUT, a failed save keeps it; the
 // event requests use the account's location and liked games with events (none without a location or such a game);
-// いま話題 keeps to the liked games; nothing personal reaches localStorage, page URLs or analytics.
+// いま話題 keeps to the liked games; nothing personal reaches localStorage, page URLs or analytics. A double click / tap
+// or a held Enter never deletes it.
 if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').includes('id="userBox"')) {
   const REG = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/games.json'), 'utf8'));
   const CHIP = Object.fromEntries(REG.map(g => [g.code, g.chip]));
@@ -2846,10 +2847,75 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.locator('#hsReset').click();
       if (s.puts.length || await page.locator('#hsReset').textContent() !== '本当に削除する' || !(await page.locator('#hsMsg').textContent())
         || await page.evaluate(() => document.activeElement?.id) !== 'hsReset') fail(where, `delete: first press ${JSON.stringify(s.puts)}`);
+      await page.waitForTimeout(700);
       await page.locator('#hsReset').click();
       await page.waitForFunction(() => document.getElementById('hsM').hidden, null, { timeout: 5000 }).catch(() => {});
       if (JSON.stringify(s.puts) !== JSON.stringify([{ personal_calendar: null }]) || (await view(page)).mine || 'personal_calendar' in s.accts.uN.prefs
         || await page.locator('#hsSaved').textContent() !== 'マイカレンダーを削除しました') fail(where, `delete ${JSON.stringify(s.puts)}`);
+    }],
+    // the second press confirms only as a press of its own: not a double click, not after an edit or a failed delete
+    ['delete gate', { who: 'uA' }, async (where, page, s) => {
+      const btn = () => page.locator('#hsReset').textContent();
+      await page.locator('#hsBtn').click();
+      await page.locator('#hsReset').dblclick();
+      await page.waitForTimeout(300);
+      if (s.puts.length || await btn() !== '本当に削除する') fail(where, `double click deleted ${JSON.stringify(s.puts)}`);
+      await page.locator('#hsTitles [data-t="WS"]').click();
+      if (await btn() !== 'マイカレンダーを削除' || await page.locator('#hsMsg').textContent()) fail(where, `an edit kept the delete armed (${await btn()})`);
+      await page.waitForTimeout(700);
+      await page.locator('#hsReset').click();
+      if (s.puts.length) fail(where, `one press after an edit deleted ${JSON.stringify(s.puts)}`);
+      // closing disarms: reopened, one press only asks again
+      const reopen = async () => { await page.keyboard.press('Escape'); await page.locator('#hsBtn').click(); };
+      await reopen();
+      if (await btn() !== 'マイカレンダーを削除') fail(where, `reopened armed (${await btn()})`);
+      await page.waitForTimeout(700);
+      await page.locator('#hsReset').click();
+      if (s.puts.length || await btn() !== '本当に削除する') fail(where, `reopened: one press ${JSON.stringify(s.puts)}`);
+      // a held Enter (key repeats past 600 ms) only arms
+      await reopen();
+      await page.locator('#hsReset').focus();
+      await page.keyboard.down('Enter');
+      for (let i = 0; i < 20; i++) { await page.waitForTimeout(50); await page.keyboard.down('Enter'); }
+      await page.keyboard.up('Enter');
+      await page.waitForTimeout(200);
+      if (s.puts.length || await btn() !== '本当に削除する') fail(where, `held Enter ${JSON.stringify(s.puts)} (${await btn()})`);
+      // presses 300 ms apart never confirm, however long after the arming press
+      await reopen();
+      await page.locator('#hsReset').focus();
+      await page.keyboard.press('Enter');
+      for (const t of [300, 400, 400]) { await page.waitForTimeout(t); if (s.puts.length) break; await page.locator('#hsReset').click(); }
+      await page.waitForTimeout(200);
+      if (s.puts.length) fail(where, `quick presses after arming deleted ${JSON.stringify(s.puts)}`);
+      // a location edit disarms
+      if (await page.locator('#hsLocBtn').count()) {
+        if (await btn() !== '本当に削除する') fail(where, `not armed before the location edit (${await btn()})`);
+        await page.locator('#hsLocBtn').click();
+        await page.locator('#prefDlg[open] [data-pref="JP-40"]').click();
+        if (await btn() !== 'マイカレンダーを削除' || await page.locator('#hsMsg').textContent()) fail(where, `a location edit kept the delete armed (${await btn()})`);
+      }
+      await reopen();
+      await page.waitForTimeout(700);
+      await page.locator('#hsReset').click();
+      // a failed delete disarms: the next press asks again
+      s.put = 503;
+      await page.waitForTimeout(700);
+      await page.locator('#hsReset').click();
+      await page.waitForFunction(() => !document.getElementById('hsReset').disabled, null, { timeout: 5000 }).catch(() => {});
+      await page.locator('#hsReset').click();
+      await page.waitForTimeout(300);
+      if (s.puts.length !== 1 || await btn() !== '本当に削除する') fail(where, `after a failed delete ${JSON.stringify(s.puts)} (${await btn()})`);
+      // closed and reopened while the delete is on its way: the reopened dialog shows the state after it, not the
+      // deleted setting
+      s.put = 200; s.putDelay = 1500;
+      await page.waitForTimeout(700);
+      await page.locator('#hsReset').click();
+      await page.keyboard.press('Escape');
+      await page.locator('#hsBtn').click();
+      await page.waitForFunction(() => document.getElementById('hsSaved').textContent, null, { timeout: 5000 }).catch(() => {});
+      const d = await page.evaluate(() => ({ on: [...document.querySelectorAll('#hsTitles [aria-pressed="true"]')].map(b => b.dataset.t), reset: !document.getElementById('hsReset').hidden, saved: document.getElementById('hsSaved').textContent }));
+      if (s.puts.length !== 2 || d.saved !== 'マイカレンダーを削除しました' || d.reset || ['MTG', 'OPCG', 'PTCG'].some(c => d.on.includes(c))) fail(where, `reopened during the delete ${JSON.stringify({ ...d, puts: s.puts })}`);
+      await page.keyboard.press('Escape');
     }],
     // account deletion clears the personal view
     ['delete', { who: 'uA' }, async (where, page, s) => {
@@ -2860,11 +2926,21 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.waitForFunction(() => document.getElementById('hsM').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'deletion kept the personal view'));
     }],
   ];
-  for (const [name, init, run] of RUN('desktop') ? cases : []) {
+  // phones: two quick taps arm only
+  cases.push(['double tap delete', { who: 'uA', vp: 'mobile' }, async (where, page, s) => {
+    await page.locator('#hsBtn').tap();
+    await page.locator('#hsReset').tap();
+    await page.locator('#hsReset').tap();
+    await page.waitForTimeout(300);
+    if (s.puts.length || await page.locator('#hsReset').textContent() !== '本当に削除する') fail(where, `two taps deleted ${JSON.stringify(s.puts)}`);
+    await page.keyboard.press('Escape');
+  }]);
+  // each case at its own width (vp, else desktop), only when --viewport selects it
+  for (const [name, init, run] of cases.filter(([, init]) => RUN(init.vp || 'desktop'))) {
     const where = `マイカレンダー ${name}`;
     const s = { accts: ACCTS(), put: 200, log: [], puts: [], ...init };
     if (init.set) s.accts[init.who].prefs.personal_calendar = init.set;
-    const { ctx, page } = await open('desktop', s);
+    const { ctx, page } = await open(init.vp || 'desktop', s);
     try {
       await page.goto(`${BASE}/`);
       if (name === 'slow prefs' || name === 'failing prefs') await page.waitForFunction(() => window.snUser, null, { timeout: 5000 });
