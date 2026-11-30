@@ -2902,6 +2902,8 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.waitForTimeout(700);
       await page.locator('#hsReset').click();
       await page.waitForFunction(() => !document.getElementById('hsReset').disabled, null, { timeout: 5000 }).catch(() => {});
+      if (await btn() !== 'マイカレンダーを削除') fail(where, `a failed delete kept the delete armed (${await btn()})`);
+      await page.waitForTimeout(700);
       await page.locator('#hsReset').click();
       await page.waitForTimeout(300);
       if (s.puts.length !== 1 || await btn() !== '本当に削除する') fail(where, `after a failed delete ${JSON.stringify(s.puts)} (${await btn()})`);
@@ -2913,8 +2915,10 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.keyboard.press('Escape');
       await page.locator('#hsBtn').click();
       await page.waitForFunction(() => document.getElementById('hsSaved').textContent, null, { timeout: 5000 }).catch(() => {});
-      const d = await page.evaluate(() => ({ on: [...document.querySelectorAll('#hsTitles [aria-pressed="true"]')].map(b => b.dataset.t), reset: !document.getElementById('hsReset').hidden, saved: document.getElementById('hsSaved').textContent }));
-      if (s.puts.length !== 2 || d.saved !== 'マイカレンダーを削除しました' || d.reset || ['MTG', 'OPCG', 'PTCG'].some(c => d.on.includes(c))) fail(where, `reopened during the delete ${JSON.stringify({ ...d, puts: s.puts })}`);
+      const d = await page.evaluate(() => ({ on: [...document.querySelectorAll('#hsTitles [aria-pressed="true"]')].map(b => b.dataset.t), reset: !document.getElementById('hsReset').hidden, saved: document.getElementById('hsSaved').textContent,
+        loc: document.getElementById('hsLoc')?.textContent ?? null }));
+      // the page as before the setting: the seeded saved filters (UATCG, 東京都 = JP-13)
+      if (s.puts.length !== 2 || d.saved !== 'マイカレンダーを削除しました' || d.reset || JSON.stringify(d.on) !== '["UATCG"]' || (d.loc !== null && d.loc !== '東京都')) fail(where, `reopened during the delete ${JSON.stringify({ ...d, puts: s.puts })}`);
       await page.keyboard.press('Escape');
     }],
     // account deletion clears the personal view
