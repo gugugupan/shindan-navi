@@ -180,7 +180,7 @@
       <button class="filterbtn" id="filterBtn" aria-expanded="false" aria-controls="filters" aria-label="絞り込み"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span>絞り込み</span><em id="filterBadge" hidden></em></button>
     </div>
     <div class="filters" id="filters">
-      <div class="row"><span class="mytag" id="myTag" hidden>マイカレンダー</span><span class="mynote" id="myNote"></span><span class="count" id="count" aria-live="polite"></span></div>
+      <div class="row"><!--LOGIN--><button type="button" class="chip mybtn" id="myBtn" hidden>マイカレンダーで絞り込む</button><!--/LOGIN--><span class="count" id="count" aria-live="polite"></span></div>
       <div class="chips" id="games" role="group" aria-label="タイトルで絞り込み"></div>
       <div class="frow" id="frow" role="group" aria-label="反応で絞り込み"></div>
     </div>
@@ -266,44 +266,30 @@ const homeMonth = () => dataMonths.includes(monthOf(TODAY)) || !dataMonths.lengt
 // ---- state <-> URL; filters and view are saved in tcg.voices. Without a saved choice the game filter starts from the
 // /events/ saved one (tcg.ev.filters), keeping only games that have topics here. Nothing is written back to /events/.
 const SAVED_KEY = 'tcg.voices', EV_KEY = 'tcg.ev.filters';
-// マイカレンダー (LOGIN builds; src/corner.html window.snPersonal). guarded(): the session marker is set, unless the
-// account answered "logged in without a setting". While guarded, the title filter lives in page memory only, whoever
-// chose it: never in the address bar or history, tcg.voices or analytics values; the saved titles (and their /events/
-// fallback) are not read. It starts from the page's own link, else the setting's titles that have topics here
-// (s.mine; none of them: all, with a note, s.noTopic), else all. 反応 and the view behave as always. The first answer
-// after a pending start sets the filter up again (restart); any later change of account or setting reloads the page.
-const PS = window.snPersonal;
-const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
-const guarded = () => !!PS&&PS.guarded();
 function parse(q){
   const games=(q.get('game')||'').split(',').filter(c=>GAME[c]);
   return {game:[...new Set(games)], att:ATT[q.get('att')]?q.get('att'):'', view:q.get('view')==='list'?'list':'cal',
     month:/^\d{4}-\d{2}$/.test(q.get('month')||'')?q.get('month'):null};
 }
-const LINK_Q=new URLSearchParams(location.search);
-// the titles are still the page link's own
-let fromLink=!!LINK_Q.get('game');
-// without a saved choice: the /events/ saved titles, kept to games with topics here
-const fallbackGames = () => { const ev=store.get(EV_KEY,null); return ev&&typeof ev.game==='string'?ev.game.split(',').filter(c=>dataGames.includes(c)):[]; };
-const inBounds = s => { const [lo,hi]=bounds(); if(!s.month||s.month<lo||s.month>hi) s.month=homeMonth(); return s; };
-function readURL(q0){
-  const q=q0||new URLSearchParams(location.search), g=guarded();
+function readURL(){
+  const q=new URLSearchParams(location.search);
   let s;
   if(q.toString()) s=parse(q);
   else {
     const saved=store.get(SAVED_KEY,null);
-    if(saved&&typeof saved==='object') s=parse(new URLSearchParams(Object.entries(saved).filter(([k,v])=>typeof v==='string'&&v&&!(g&&k==='game'))));
-    else { const f=g?[]:fallbackGames(); s=parse(new URLSearchParams(f.length?{game:f.join(',')}:{})); }
+    if(saved&&typeof saved==='object') s=parse(new URLSearchParams(Object.entries(saved).filter(([,v])=>typeof v==='string'&&v)));
+    else {
+      const ev=store.get(EV_KEY,null), g=ev&&typeof ev.game==='string'?ev.game.split(',').filter(c=>dataGames.includes(c)):[];
+      s=parse(new URLSearchParams(g.length?{game:g.join(',')}:{}));
+    }
   }
-  s.mine=false; s.noTopic=false;
-  const c=myCal();
-  if(g&&c&&!fromLink){ s.game=dataGames.filter(x=>c.games.includes(x)); s.mine=true; s.noTopic=c.games.length>0&&!s.game.length; }
-  return inBounds(s);
+  const [lo,hi]=bounds();
+  if(!s.month||s.month<lo||s.month>hi) s.month=homeMonth();
+  return s;
 }
 function toQuery(s){
   const q=new URLSearchParams();
-  // (guarded: the title filter stays out of the address bar)
-  if(s.game.length&&!guarded()) q.set('game',s.game.join(','));
+  if(s.game.length) q.set('game',s.game.join(','));
   if(s.att) q.set('att',s.att);
   if(s.view==='list') q.set('view','list');
   if(s.view==='cal' && s.month!==homeMonth()) q.set('month',s.month);
@@ -313,38 +299,15 @@ let state = readURL();
 history.replaceState(null,'',location.pathname+(toQuery(state)?'?'+toQuery(state):'')+location.hash);
 function commit(ch, opts={}){
   Object.assign(state,ch);
-  if('game' in ch){ state.mine=false; state.noTopic=false; fromLink=false; }
   if(!opts.auto){
-    if(!guarded()){
-      const o={}; if(state.game.length) o.game=state.game.join(','); if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
-      store.set(SAVED_KEY,o);
-    } else if('att' in ch || 'view' in ch){
-      // guarded: only 反応 / the view are saved; the saved titles stay (an absent key keeps its /events/ fallback)
-      const prev=store.get(SAVED_KEY,null), o={}, g=prev&&typeof prev==='object' ? (typeof prev.game==='string'?prev.game:'') : fallbackGames().join(',');
-      if(g) o.game=g; if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
-      store.set(SAVED_KEY,o);
-    }
+    const o={}; if(state.game.length) o.game=state.game.join(','); if(state.att) o.att=state.att; if(state.view==='list') o.view='list';
+    store.set(SAVED_KEY,o);
   }
   const qs=toQuery(state), url=location.pathname+(qs?'?'+qs:'');
   if(url!==location.pathname+location.search) history.pushState(null,'',url);
   render();
 }
-// (guarded: the address bar has no titles, so Back takes 反応 / the view from it alone and keeps the titles)
-window.addEventListener('popstate',()=>{
-  if(guarded()){ const s=inBounds(parse(new URLSearchParams(location.search))); s.game=state.game; s.mine=state.mine; s.noTopic=state.noTopic; state=s; }
-  else state=readURL();
-  render();
-});
-// the first account answer after a pending start: the filter as a fresh start would set it (nothing was written
-// meanwhile); an open day dialog closes (its topics follow the filter). No request.
-function restart(){
-  fromLink=!!LINK_Q.get('game');
-  state=readURL(LINK_Q);
-  history.replaceState(history.state,'',location.pathname+(toQuery(state)?'?'+toQuery(state):'')+location.hash);
-  if(dlg.open) dlg.close();
-  render();
-}
-if(PS) PS.watch(restart);
+window.addEventListener('popstate',()=>{ state=readURL(); render(); });
 
 // ---- filtering
 const inGame = x => !state.game.length || state.game.includes(x.game);
@@ -369,7 +332,6 @@ const listEntries = () => SNAPS.slice().reverse().map(s=>({snap:s, ts:s.topics.f
 // ---- controls
 const chip = (key,val,label,on,extra='',style='') => `<button class="chip${extra}" data-k="${key}" data-v="${esc(val)}" aria-pressed="${on}"${style?` style="${style}"`:''}>${label}</button>`;
 function renderControls(){
-  $('myTag').hidden=!state.mine; $('myNote').textContent=state.mine&&state.noTopic?'選んだタイトルの話題はありません（すべてのタイトルを表示）':'';
   const fk=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.k?[document.activeElement.dataset.k,document.activeElement.dataset.v]:null;
   const cal=state.view==='cal';
   // numbers: this month's topics (calendar) or all entries (list) under the attitude filter
@@ -405,10 +367,22 @@ document.querySelector('.panel').addEventListener('click',e=>{
   if(e.target.closest('#resetAll')){ commit({game:[],att:''}); return; }
   const b=e.target.closest('[data-k]'); if(!b) return;
   const k=b.dataset.k, v=b.dataset.v;
-  // (マイカレンダー: no title value in analytics)
-  if(k==='game'){ commit({game: v ? (state.game.includes(v)?state.game.filter(x=>x!==v):[...state.game,v]) : []}); track('voices_filter',{key:'game',...(guarded()?{}:{value:v||'all'})}); }
+  if(k==='game'){ commit({game: v ? (state.game.includes(v)?state.game.filter(x=>x!==v):[...state.game,v]) : []}); track('voices_filter',{key:'game',value:v||'all'}); }
   if(k==='att'){ commit({att: v===state.att ? '' : v}); track('voices_filter',{key:'att',value:v||'all'}); }
 });
+// マイカレンダー (LOGIN builds): shown while the account has a setting (src/corner.html window.snPersonal); pressing it
+// is the same choice as picking its titles that have topics here (none: すべて)
+const myBtn=$('myBtn'), PS=window.snPersonal;
+const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
+if(myBtn&&PS){
+  const show=()=>{ myBtn.hidden=!myCal(); };
+  document.addEventListener('sn:personal',show); document.addEventListener('sn:user',show); show();
+  myBtn.addEventListener('click',()=>{
+    const c=myCal(); if(!c) return;
+    const game=dataGames.filter(x=>c.games.includes(x));
+    commit({game}); track('voices_filter',{key:'game',value:game.join(',')||'all'});
+  });
+}
 $('prev').onclick=()=>commit({month:addM(state.month,-1)});
 $('nextM').onclick=()=>commit({month:addM(state.month,1)});
 $('goToday').onclick=()=>{

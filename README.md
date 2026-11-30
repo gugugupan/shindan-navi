@@ -143,11 +143,9 @@ A browser key is public by design; restrictions are what protect it. Owner check
 
 `favorite`, `filter_game`, `filter_favorites`, `switch_view`, `view_item`, `copy_favorites`, `change_theme`, `click_official`.
 
-`/`: `home_titles` (`value` = the chosen title codes or `all`), `home_location` (`value` = the picked location), `home_day` (`offset`). Neither fires for a logged-in account's マイカレンダー: its titles and location are never sent to GA.
+`/`: `home_titles` (`value` = the chosen title codes or `all`), `home_location` (`value` = the picked location), `home_day` (`offset`). Neither fires for a logged-in account's マイカレンダー: its titles and location are not sent to GA from `/`. The マイカレンダーで絞り込む button on `/releases/`, `/events/` and `/voices/` is the visitor's own choice and sends what a chip click sends: `filter_game` per applied title, `events_filter` / `voices_filter` with `key` game and the comma-joined codes (or `all`) as `value`, and `events_filter` `key` pref for the location.
 
 `/feedback/`: `send_feedback` (`kind` only; never the text or the address).
-
-While logged in (unless the account has no マイカレンダー; also while its answer is pending or failed), `filter_game` (`/releases/`), `events_filter` (`key` game / pref on `/events/`) and `voices_filter` (`key` game) carry no title / location value.
 
 `/voices/`: `voices_filter` (`key` game / att), `switch_view`, `voices_open` (`kind` day / topic), `click_voice_post` (`kind` reacting: the official post, `game`).
 

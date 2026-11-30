@@ -258,9 +258,7 @@
       else { verify(false); refresh(false); }
     });
     // back to this tab (or from the back/forward cache): the session may belong to another account by now
-    // (its prefs too, unthrottled: the setting may have changed or gone meanwhile)
-    // (its prefs too, unthrottled; a first load that never succeeded is tried again in full)
-    window.addEventListener('pageshow',e=>{ if(e.persisted) verify(true).then(()=>{ if(me&&pc===undefined){ pcFail=false; ready=false; start(me); } else refresh(true); }); });
+    window.addEventListener('pageshow',e=>{ if(e.persisted) verify(true); });
     window.addEventListener('pagehide',()=>{ if(timer) flush(true); });
     window.snPrefs={changed(){ schedule(1000); }};
     // state(): 'wait' (account or its prefs not known yet), 'error' (the prefs did not load: retry()), 'out' (logged
@@ -272,19 +270,6 @@
       state(){ return off?'off':me===undefined?'wait':me===null?'out':pc===undefined?(pcFail?'error':'wait'):pc?'set':'none'; },
       get(){ return pc?{location:pc.location, games:pc.games.slice()}:null; },
       retry(){ if(me&&pc===undefined){ pcFail=false; ready=false; pcEvent(); start(me); } },
-      // The calendar pages (/releases/, month pages, /events/, /voices/, hubs): guarded = the session marker is set,
-      // unless the account answered "logged in without a setting" (pending, failed and inconclusive /me count as
-      // guarded). While guarded they keep titles / location in page memory only. watch(restart): the first answer
-      // after a pending start calls restart() (the page sets its filters up again, nothing was written meanwhile);
-      // any later change of account or setting reloads the page.
-      guarded(){ return hasMark()&&this.state()!=='none'; },
-      watch(restart){
-        const key=()=>{ const st=this.state();
-          return st==='set' ? 'set|'+me.id+'|'+JSON.stringify(pc) : !hasMark() ? 'free' : st==='none' ? 'none|'+me.id : 'pending'; };
-        let at=key();
-        const on=()=>{ const k=key(); if(k===at) return; const was=at; at=k; if(was==='pending') restart(); else location.reload(); };
-        document.addEventListener('sn:personal',on); document.addEventListener('sn:user',on);
-      },
       async save(v){
         const u=me;
         if(!u||pc===undefined) throw new Error('not ready');

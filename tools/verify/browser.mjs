@@ -2518,8 +2518,6 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       const acct = who && s.accts[who];
       if (p === '/api/v1/me' && req.method() === 'GET') {
         if (s.meDelay) await new Promise(r => setTimeout(r, s.meDelay));
-        if (s.meAt == null) s.meAt = s.log.length;
-        if (s.meStatus) return route.fulfill({ status: s.meStatus, json: { error: 'x' } });
         return who ? route.fulfill({ json: { user: { id: who, display_name: `User ${who}`, avatar_url: null, plan: 'free' } } }) : route.fulfill({ status: 401, json: { error: 'unauthenticated' } });
       }
       if (p === '/api/v1/me' && req.method() === 'DELETE') { delete s.accts[who]; s.who = null; return route.fulfill({ status: 204, body: '' }); }
@@ -2541,7 +2539,6 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
         return route.fulfill({ json: body });
       }
       if (p.endsWith('/events/meta')) return route.fulfill({ json: { games: [], types: [], prefectures: [] } });
-      if (p === '/api/v1/geo') return route.fulfill({ json: { region_code: s.geo || null } });
       const games = u.searchParams.get('game') ? u.searchParams.get('game').split(',') : null, mine = evs.filter(e => !games || games.includes(e.game_code));
       if (p.endsWith('/events/days')) return route.fulfill({ json: { days: [{ date: TODAY, count: mine.length, by_game: Object.fromEntries(mine.map(e => [e.game_code, 1])) }] } });
       return route.fulfill({ json: { events: u.searchParams.get('from') > TODAY ? [] : mine, next_cursor: null } });
@@ -2858,245 +2855,94 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
     await ctx.close();
   }
 
-  // マイカレンダー on the other pages (owner 2026-11-27): /events/ (titles with events + location), /voices/ (titles with
-  // topics), /releases/ and month pages (title chips), a hub (its event location). While guarded (the session marker
-  // set, unless the account answered "no setting"; pending, failed and inconclusive /me included) titles and location
-  // live in page memory only: never in the address bar or history, localStorage, the account sync or analytics values,
-  // whoever chose them; they start from the link, else the setting; other filters behave as always; a later account
-  // change (logout, setting changed, back/forward cache) reloads the page.
+  // マイカレンダー on the other pages (owner 2026-11-29): never applied by the page itself; a button shown only while the
+  // account has a setting applies it through the page's normal filter path (address bar, saved filters, analytics as
+  // a chip click). /events/: its titles with events + location; /voices/: its titles with topics; /releases/ and a
+  // month page: its titles with releases there; a hub: its location (「マイカレンダーの地域にする」).
   {
     const PLS = { ...LOCAL, 'tcg.voices': JSON.stringify({ game: 'UATCG' }), 'tcg.sel': JSON.stringify(['UNION ARENA']) };
-    const hub = (PAGES.find(p => p.js && p.js.hub && p.js.hub.code === 'PTCG') || {}).path;
-    const ITEMS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/items.json'), 'utf8'));
-    // a month page and a registry title with releases elsewhere but none in that month (the fallback must say so)
-    const monthCase = (() => {
-      for (const p of PAGES.filter(p => /^\/\d{4}-\d{2}\/$/.test(p.path))) {
-        const ym = p.path.slice(1, 8), g = REG.find(r => ITEMS.some(d => d.game === r.label) && !ITEMS.some(d => d.game === r.label && d.date.startsWith(ym)));
-        if (g) return { path: p.path, code: g.code };
-      }
-      return null;
-    })();
-    const pg = page => page.evaluate(() => ({ url: location.pathname + location.search + location.hash, hist: history.length,
-      tag: !!document.getElementById('myTag') && !document.getElementById('myTag').hidden,
-      note: document.getElementById('myNote')?.textContent || '', loc: document.getElementById('locLine')?.textContent || '',
-      pressed: [...document.querySelectorAll('#games [aria-pressed="true"], #chips [aria-pressed="true"]')].map(b => b.dataset.v ?? b.dataset.g ?? ''),
-      hrefs: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')), lpl: !!document.getElementById('lpl') && !document.getElementById('lpl').hidden,
-      dlgs: [...document.querySelectorAll('dialog[open]')].map(d => d.id),
+    const hub = HAS_EVENTS ? (PAGES.find(p => p.js && p.js.hub && p.js.hub.code === 'PTCG' && p.js.eventsApi) || {}).path : null;
+    const month = (PAGES.find(p => /^\/\d{4}-\d{2}\/$/.test(p.path)) || {}).path;
+    const SET = ['MTG', 'OPCG', 'PTCG'];
+    const topicGames = new Set(VOICE_SNAPS.flatMap(s => s.topics.map(t => t.game)));
+    const pg = page => page.evaluate(() => ({ url: location.pathname + location.search,
+      btn: !!document.getElementById('myBtn') && !document.getElementById('myBtn').hidden, hubBtn: !!document.getElementById('hubMy'),
+      loc: document.getElementById('locLine')?.textContent || '',
+      pressed: [...document.querySelectorAll('#games [aria-pressed="true"], #chips .chip[aria-pressed="true"]:not(.starchip)')].map(b => b.dataset.v ?? b.dataset.g ?? ''),
       ls: Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)])), gt: window.__gt }));
-    const reqs = (s, from = 0, to = s.log.length) => s.log.slice(from, to).filter(l => /^GET \/api\/v1\/events(\/days)?\?/.test(l)).map(l => new URL(l.slice(4), 'http://x').searchParams).map(q => `${q.get('pref')}|${q.get('game') || ''}`);
-    const canon = x => x && typeof x === 'object' ? Array.isArray(x) ? x.map(canon) : Object.fromEntries(Object.keys(x).sort().map(k => [k, canon(x[k])])) : x;
-    const same = (a, b) => a === b || (a != null && b != null && JSON.stringify(canon(JSON.parse(a))) === JSON.stringify(canon(JSON.parse(b))));
-    // guarded: the saved filters untouched, no title / location in the address bar, links or analytics values
-    const kept = (where, v, ls = PLS) => {
-      // (titles / location only: other filters such as the view save as before)
-      const pick = (x, keys) => x == null ? null : JSON.stringify(keys ? keys.map(k => JSON.parse(x)[k] ?? null) : JSON.parse(x));
-      for (const [k, keys] of [['tcg.ev.filters', ['game', 'pref']], ['tcg.voices', ['game']], ['tcg.sel', null]]) {
-        if (('tcg.voices' === k) && (k in v.ls) !== (k in ls)) fail(where, `${k} ${k in v.ls ? 'created' : 'removed'}: ${v.ls[k]}`);
-        else if (pick(v.ls[k], keys) !== pick(ls[k], keys)) fail(where, `${k} changed: ${v.ls[k]}`);
-      }
-      if (JSON.stringify(v.ls).includes('personal')) fail(where, 'personal data in localStorage');
-      if (/[?&](game|pref)=/.test(v.url)) fail(where, `address bar carries titles / location while guarded: ${v.url}`);
-      // (a hub's static 都道府県別 row links every prefecture: only query links and the /events/ landing row count)
-      const bad = v.hrefs.filter(h => /\/events\/\?.*pref=/.test(h));
-      if (v.lpl && !/[?&]pref=/.test(new URL(v.url, 'http://x').search)) fail(where, 'landing row shown for a location the page link did not name');
-      if (bad.length) fail(where, `links carry a location ${JSON.stringify(bad.slice(0, 3))}`);
-      const g = v.gt.filter(a => /filter/.test(a[1]) && a[2] && ('value' in a[2] || 'game' in a[2]));
-      if (g.length) fail(where, `analytics with filter values ${JSON.stringify(g)}`);
+    const reqs = (s, from = 0) => s.log.slice(from).filter(l => /^GET \/api\/v1\/events(\/days)?\?/.test(l)).map(l => new URL(l.slice(4), 'http://x').searchParams).map(q => `${q.get('pref')}|${q.get('game') || ''}`);
+    const answered = page => page.waitForFunction(() => window.snUser !== undefined && (!window.snPersonal || window.snPersonal.state() !== 'wait'), null, { timeout: 8000 });
+    // per page: the button, what the page shows before a press (the saved filters), the press, what it must show after
+    const PG = {
+      '/events/': { saved: ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
+        after: async (where, page, s, v, lo) => {
+          const want = evOrder(SET.filter(c => EVC.includes(c)));
+          if (JSON.stringify(v.pressed) !== JSON.stringify(want)) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify(want)})`);
+          const q = new URLSearchParams(v.url.split('?')[1] || '');
+          if (q.get('game') !== want.join(',') || q.get('pref') !== 'JP-27') fail(where, `address bar ${v.url}`);
+          const f = JSON.parse(v.ls['tcg.ev.filters'] || '{}');
+          if (f.game !== want.join(',') || f.pref !== 'JP-27') fail(where, `saved filters ${v.ls['tcg.ev.filters']}`);
+          await page.waitForTimeout(300);
+          if (!reqs(s, lo).includes(`JP-27|${want.join(',')}`)) fail(where, `requests after the press ${JSON.stringify(reqs(s, lo))}`);
+          if (!v.gt.some(a => a[1] === 'events_filter' && a[2].key === 'pref' && a[2].value === 'JP-27')) fail(where, `analytics ${JSON.stringify(v.gt)}`);
+        } },
+      '/releases/': { saved: ['UNION ARENA'], ready: page => page.waitForFunction(() => document.querySelectorAll('#chips .chip').length > 1, null, { timeout: 5000 }) },
     };
+    const relAfter = mo => async (where, page, s, v) => {
+      const want = await page.evaluate(([labels, mo]) => [...new Set(labels.filter(l => DATA.some(d => d.game === l && (!mo || d.date.startsWith(mo)))))], [SET.map(c => NAME[c]), mo]);
+      if (JSON.stringify([...v.pressed].sort()) !== JSON.stringify((want.length ? want : ['']).sort())) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify(want)})`);
+      if (JSON.stringify(JSON.parse(v.ls['tcg.sel'] || '[]').sort()) !== JSON.stringify([...want].sort())) fail(where, `tcg.sel ${v.ls['tcg.sel']}`);
+    };
+    PG['/releases/'].after = relAfter(null);
+    if (month) PG[month] = { ...PG['/releases/'], after: relAfter(month.slice(1, 8)) };
+    if (HAS_VOICES) PG['/voices/'] = { saved: ['UATCG'], ready: page => page.waitForFunction(() => document.querySelectorAll('#games .chip').length > 1, null, { timeout: 5000 }),
+      after: async (where, page, s, v) => {
+        const order = await page.evaluate(() => [...document.querySelectorAll('#games .chip[data-v]')].map(b => b.dataset.v).filter(Boolean));
+        const want = order.filter(c => SET.includes(c) && topicGames.has(c));
+        if (JSON.stringify(v.pressed) !== JSON.stringify(want.length ? want : [''])) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify(want)})`);
+        if ((new URLSearchParams(v.url.split('?')[1] || '').get('game') || '') !== want.join(',')) fail(where, `address bar ${v.url}`);
+        if ((JSON.parse(v.ls['tcg.voices'] || '{}').game || '') !== want.join(',')) fail(where, `tcg.voices ${v.ls['tcg.voices']}`);
+      } };
+    if (hub) PG[hub] = { hub: true, ready: page => page.waitForFunction(() => !document.getElementById('locLine').hidden, null, { timeout: 5000 }),
+      after: async (where, page, s, v) => {
+        if (!v.loc.includes('大阪府') || v.hubBtn) fail(where, `location line "${v.loc}" (button ${v.hubBtn})`);
+        if (JSON.parse(v.ls['tcg.ev.filters'] || '{}').pref !== 'JP-27') fail(where, `saved filters ${v.ls['tcg.ev.filters']}`);
+      } };
     const run1 = async (where, p, init, body, opts = {}) => {
-      const s = { who: 'uA', accts: ACCTS(), put: 200, log: [], puts: [], ...init };
-      if (init.set) s.accts.uA.prefs.personal_calendar = init.set;
-      if (opts.accts) opts.accts(s.accts);
-      const { ctx, page } = await open(opts.vp || 'desktop', s, { ls: opts.ls || PLS });
-      try { await page.goto(`${BASE}${p}`); await body(page, s); }
+      const s = { accts: ACCTS(), put: 200, log: [], puts: [], ...init };
+      const { ctx, page } = await open('desktop', s, { ls: PLS, cookie: opts.cookie !== false });
+      try { await page.goto(`${BASE}${p}`); await PG[p].ready(page); await body(page, s); }
       catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
       for (const b of [...new Set(s.bad)]) fail(where, b);
       console.log(`  ${where.padEnd(22)} checked`);
       await ctx.close();
     };
-    const marked = page => page.waitForFunction(() => (document.getElementById('myTag') && !document.getElementById('myTag').hidden) || document.getElementById('locLine')?.textContent.includes('マイカレンダー'), null, { timeout: 8000 });
-    // logout reloads the page (a modal dialog may be open: the menu item is clicked from script)
-    const logout = async page => {
-      await Promise.all([page.waitForNavigation({ timeout: 8000 }), page.evaluate(() => document.querySelector('#userPop [data-acct="logout"]').click())]);
-      await page.waitForFunction(() => window.snUser === null, null, { timeout: 5000 });
-      await page.waitForTimeout(500);
-    };
-    // the page's choices while guarded: chip / pick, then the history length, the address bar and storage
-    const choose = { '/events/': page => page.locator('#games [data-v="WS"]').click(), '/voices/': page => page.locator('#games [data-v="UATCG"]').click(),
-      '/releases/': page => page.locator('#chips .chip.all').click() };
-    if (hub && HAS_EVENTS) choose[hub] = async page => { await page.locator('#hubLoc').click(); await page.locator('#prefDlg [data-pref="JP-40"]').click(); };
-    const paths = ['/events/', ...(HAS_VOICES ? ['/voices/'] : []), '/releases/', ...(hub && HAS_EVENTS ? [hub] : [])];
-
-    for (const p of paths) {
-      // with a setting: applied once the account answered, never requested before; a choice is memory only; logout
-      await run1(`マイカレンダー ${p}`, p, { meDelay: 1500 }, async (page, s) => {
-        const where = `マイカレンダー ${p}`;
-        await marked(page).catch(() => fail(where, 'no マイカレンダー marker'));
-        await page.waitForTimeout(300);
-        if (reqs(s, 0, s.meAt).some(q => q.startsWith('JP-27'))) fail(where, `personal request before /me ${JSON.stringify(reqs(s, 0, s.meAt))}`);
-        let v = await pg(page);
-        if (p === '/events/') {
-          const after = reqs(s, s.meAt);
-          if (!after.length || after.some(q => q !== 'JP-27|OPCG,PTCG')) fail(where, `requests after /me ${JSON.stringify(after)}`);
-          if (JSON.stringify(v.pressed) !== JSON.stringify(['OPCG', 'PTCG'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
-        }
-        if (p === '/voices/' && JSON.stringify(v.pressed) !== JSON.stringify(['OPCG', 'PTCG'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
-        if (p === '/releases/' && (!v.pressed.length || v.pressed.some(g => !['MTG', 'ONE PIECE', 'ポケモンカード'].includes(g)))) fail(where, `chips ${JSON.stringify(v.pressed)}`);
-        if (p === hub) {
-          if (!v.loc.includes('大阪府')) fail(where, `location line "${v.loc}"`);
-          if (reqs(s, s.meAt).some(q => !q.startsWith('JP-27|'))) fail(where, `requests after /me ${JSON.stringify(reqs(s, s.meAt))}`);
-        }
-        kept(where, v);
-        await page.screenshot({ path: path.join(OUT, `personal-${p === hub ? 'hub' : p.replace(/\//g, '')}-desktop.png`), fullPage: true });
-        // a choice here: memory only (no history entry, nothing in the address bar or storage)
-        const h0 = v.hist;
-        await choose[p](page);
-        await page.waitForTimeout(300);
-        v = await pg(page);
-        if (v.hist !== h0) fail(where, `a title / location choice made a history entry (${h0} → ${v.hist})`);
-        kept(where, v);
-        if (p === '/events/' && !v.pressed.includes('WS')) fail(where, 'the choice did not apply');
-        if (p === hub && !v.loc.includes('福岡県')) fail(where, `the pick did not apply "${v.loc}"`);
-        // Back across another filter keeps the titles / location in memory
-        if (p === '/events/' || p === '/voices/') {
-          const before = v.pressed;
-          await page.locator('#vList').click(); await page.waitForTimeout(200);
-          await page.goBack(); await page.waitForTimeout(400);
-          v = await pg(page);
-          if (JSON.stringify(v.pressed) !== JSON.stringify(before)) fail(where, `Back changed the titles ${JSON.stringify(before)} → ${JSON.stringify(v.pressed)}`);
-          if (await page.locator('#vCal').getAttribute('aria-pressed') !== 'true') fail(where, 'Back did not bring the calendar view back');
-          kept(where, v);
-        }
-        // an account-dependent dialog open on logout closes
-        if (p === '/voices/') await page.locator('#results [data-day], #results .vday, #results button').first().click().catch(() => {});
-        if (p === hub) await page.locator('#hubLoc').click();
-        const lo = s.log.length;
-        await logout(page);
-        v = await pg(page);
-        if (v.tag || v.loc.includes('マイカレンダー')) fail(where, 'marker after logout');
-        // (the reload reopens a /voices/ day from its #d= / #t= link, under the saved filters now)
-        const left = v.dlgs.filter(d => !(d === 'vDlg' && /#(d|t)=/.test(v.url)));
-        if (left.length) fail(where, `dialogs left open after logout ${JSON.stringify(left)}`);
-        if (p === '/events/' && reqs(s, lo).some(q => q.startsWith('JP-27'))) fail(where, `account location after logout ${JSON.stringify(reqs(s, lo))}`);
-        if (p === '/releases/' && JSON.stringify(v.pressed) !== JSON.stringify(['UNION ARENA'])) fail(where, `after logout the saved chips should be back ${JSON.stringify(v.pressed)}`);
-        if (/WS|JP-27|JP-40/.test(v.url)) fail(where, `after logout the address bar carries this visit's choices ${v.url}`);
-        // nothing of the visit (account values mixed with choices) was saved
-        for (const k of ['tcg.ev.filters', 'tcg.voices', 'tcg.sel']) if (/WS|JP-27|JP-40|OPCG|PTCG|MTG/.test(v.ls[k] || '')) fail(where, `${k} holds this visit's titles / location: ${v.ls[k]}`);
-      });
-      // the account's answer slow: titles / location chosen meanwhile are not written anywhere, before or after it
-      await run1(`マイカレンダー ${p} pending`, p, { prefsDelay: 3000 }, async (page, s) => {
-        const where = `マイカレンダー ${p} pending`;
-        await page.waitForFunction(() => window.snUser, null, { timeout: 5000 });
-        await page.waitForTimeout(p === '/voices/' ? 600 : 200);
-        const h0 = (await pg(page)).hist;
-        await choose[p](page);
-        await page.waitForTimeout(300);
-        let v = await pg(page);
-        kept(where, v);
-        if (v.hist !== h0) fail(where, 'a choice while pending made a history entry');
-        await page.waitForTimeout(3500);
-        v = await pg(page);
-        kept(where, v);
-        if (s.puts.length) fail(where, `account writes ${JSON.stringify(s.puts)}`);
-      });
-    }
-    // no saved /voices/ filter: a title click while guarded creates none, so after logout the /events/ fallback still applies
-    if (HAS_VOICES) {
-      const ls = { ...PLS }; delete ls['tcg.voices'];
-      await run1('マイカレンダー /voices/ no saved filter', '/voices/', {}, async (page, s) => {
-        const where = 'マイカレンダー /voices/ no saved filter';
-        await marked(page).catch(() => fail(where, 'no marker'));
-        await page.locator('#games [data-v="UATCG"]').click();
-        let v = await pg(page);
-        if ('tcg.voices' in v.ls) fail(where, `tcg.voices created ${v.ls['tcg.voices']}`);
-        await logout(page);
-        v = await pg(page);
-        if ('tcg.voices' in v.ls) fail(where, `tcg.voices created ${v.ls['tcg.voices']}`);
-      }, { ls });
-    }
-    // a setting changed elsewhere, then the page comes back from the back/forward cache: prefs are read again
-    await run1('マイカレンダー /releases/ pageshow', '/releases/', {}, async (page, s) => {
-      const where = 'マイカレンダー /releases/ pageshow';
-      await marked(page).catch(() => fail(where, 'no marker'));
-      s.accts.uA.prefs.personal_calendar = { location: 'JP-27', games: ['UATCG'] };
-      // a changed setting reloads the page
-      await Promise.all([page.waitForNavigation({ timeout: 8000 }), page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))])
-        .catch(() => fail(where, 'no reload for a changed setting'));
-      await page.waitForFunction(() => [...document.querySelectorAll('#chips [aria-pressed="true"]')].map(b => b.dataset.g).join() === 'UNION ARENA', null, { timeout: 5000 })
-        .catch(async () => fail(where, `the new setting was not read ${JSON.stringify((await pg(page)).pressed)}`));
-    });
-    // a month page decides from its own month: a title with releases only in other months falls back with the note
-    if (monthCase) await run1(`マイカレンダー ${monthCase.path}`, monthCase.path, { set: { location: null, games: [monthCase.code] } }, async (page, s) => {
-      const where = `マイカレンダー ${monthCase.path}`;
-      await marked(page).catch(() => fail(where, 'no marker'));
-      const v = await pg(page);
-      if (!v.note.includes('発売予定はありません') || JSON.stringify(v.pressed) !== JSON.stringify([''])) fail(where, `month fallback ${JSON.stringify(v.pressed)} "${v.note}"`);
-    });
-    // a setting without a location: the guess, asked once, and no repeated request for the same query
-    await run1('マイカレンダー /events/ guess', '/events/', { geo: 'JP-14', set: { location: null, games: ['OPCG', 'PTCG'] } }, async (page, s) => {
-      const where = 'マイカレンダー /events/ guess';
-      await marked(page).catch(() => fail(where, 'no marker'));
-      await page.waitForTimeout(800);
-      const geo = s.log.filter(l => l.startsWith('GET /api/v1/geo')).length, days = s.log.filter(l => /^GET \/api\/v1\/events\/days\?/.test(l));
-      if (geo !== 1) fail(where, `/geo asked ${geo} times`);
-      if (new Set(days).size !== days.length) fail(where, `repeated /events/days ${JSON.stringify(days)}`);
-      if (!reqs(s).some(q => q === 'JP-14|OPCG,PTCG')) fail(where, `no request for the guess ${JSON.stringify(reqs(s))}`);
-    }, { ls: { ...PLS, 'tcg.ev.filters': JSON.stringify({ game: 'OPCG,PTCG' }), 'tcg.sync.base': JSON.stringify({ stars: [], filters: { game: 'OPCG,PTCG' }, askOff: false }) } });
-    // the landing chip row never links the account's titles or location (LANDING builds)
-    if (HAS_LANDING) await run1('マイカレンダー /events/ landing row', '/events/?pref=JP-13', {}, async (page, s) => {
-      const where = 'マイカレンダー /events/ landing row';
-      await marked(page).catch(() => fail(where, 'no marker'));
-      await page.waitForTimeout(500);
-      if ((await pg(page)).lpl) fail(where, 'landing row shown with account-derived titles');
-    });
-    // /me answers 503 with the session marker set: still guarded (memory only)
-    await run1('マイカレンダー /events/ /me 503', '/events/', { meStatus: 503 }, async (page, s) => {
-      const where = 'マイカレンダー /events/ /me 503';
-      await page.waitForTimeout(800);
-      const h0 = (await pg(page)).hist;
-      await page.locator('#games [data-v="WS"]').click(); await page.waitForTimeout(300);
-      const v = await pg(page);
-      kept(where, v);
-      if (v.hist !== h0) fail(where, 'a choice made a history entry');
-    });
-    // a link naming titles and a location wins over the setting; the landing row may link them until either changes
-    await run1('マイカレンダー /events/ link', '/events/?game=WS&pref=JP-14', {}, async (page, s) => {
-      const where = 'マイカレンダー /events/ link';
-      await page.waitForFunction(() => window.snPersonal && window.snPersonal.state() === 'set', null, { timeout: 5000 });
-      await page.waitForTimeout(500);
-      let v = await pg(page);
-      if (JSON.stringify(v.pressed) !== JSON.stringify(['WS'])) fail(where, `chips ${JSON.stringify(v.pressed)}`);
-      const after = reqs(s, s.meAt);
-      if (after.length && after.some(q => q !== 'JP-14|WS')) fail(where, `requests ${JSON.stringify(after)}`);
-      if (HAS_LANDING) {
-        if (!v.lpl) fail(where, 'landing row hidden for the link\'s own title and location');
-        await page.locator('#games [data-v="OPCG"]').click();
-        await page.locator('[data-f="pref"], #locBtn').first().click(); await page.locator('#prefDlg [data-pref="JP-13"]').click();
-        await page.waitForTimeout(300);
-        v = await pg(page);
-        if (v.lpl) fail(where, `landing row shown after a title edit and a location pick ${JSON.stringify(v.hrefs.filter(h => /\/events\/[a-z-]+\/[a-z]+\//.test(h)).slice(0, 3))}`);
+    for (const p of Object.keys(PG)) {
+      const c = PG[p], shown = v => c.hub ? v.hubBtn : v.btn;
+      // logged out, and logged in without a setting: no button
+      for (const [who, init, cookie] of [['logged out', { who: null }, false], ['no setting', { who: 'uN' }, true]]) {
+        await run1(`マイカレンダー ${p} ${who}`, p, init, async (page, s) => {
+          await answered(page); await page.waitForTimeout(300);
+          if (shown(await pg(page))) fail(`マイカレンダー ${p} ${who}`, 'button shown');
+        }, { cookie });
       }
-      kept(where, v);
-    });
-    // the account's other /events/ filters (weekday, view) sync while guarded; titles / location do not
-    await run1('マイカレンダー /events/ sync', '/events/', {}, async (page, s) => {
-      const where = 'マイカレンダー /events/ sync';
-      await marked(page).catch(() => fail(where, 'no marker'));
-      await page.waitForTimeout(500);
-      const v = await pg(page);
-      if (!/days=weekend/.test(v.url) || await page.locator('#vList').getAttribute('aria-pressed') !== 'true') fail(where, `account days / view not applied ${v.url}`);
-      kept(where, v, { ...PLS, 'tcg.ev.filters': JSON.stringify({ pref: 'JP-13', game: 'UATCG', days: 'weekend', view: 'list' }) });
-    }, { accts: a => { a.uA.prefs.event_filters = { pref: 'JP-13', game: 'UATCG', days: 'weekend', view: 'list' }; } });
-    // none of the liked titles has events: all titles with the account's location and a note, never silently
-    await run1('マイカレンダー /events/ no event titles', '/events/', { set: { location: 'JP-27', games: ['MTG'] } }, async (page, s) => {
-      const where = 'マイカレンダー /events/ no event titles';
-      await marked(page).catch(() => fail(where, 'no marker'));
-      await page.waitForTimeout(300);
-      const v = await pg(page), r = reqs(s, s.meAt);
-      if (!v.note.includes('イベント情報はありません') || !r.length || r.some(q => q !== 'JP-27|')) fail(where, `note "${v.note}" requests ${JSON.stringify(r)}`);
-      await page.locator('#filterBtn').click().catch(() => {});
-      await page.screenshot({ path: path.join(OUT, 'personal-events-mobile.png'), fullPage: true });
-    }, { vp: 'mobile' });
+      // with a setting: the button, nothing applied until it is pressed, then the normal choice
+      await run1(`マイカレンダー ${p}`, p, { who: 'uA', meDelay: 500 }, async (page, s) => {
+        const where = `マイカレンダー ${p}`;
+        await page.waitForFunction(h => h ? !!document.getElementById('hubMy') : !document.getElementById('myBtn').hidden, !!c.hub, { timeout: 8000 })
+          .catch(() => fail(where, 'button never shown'));
+        await page.waitForTimeout(300);
+        let v = await pg(page);
+        if (c.hub ? v.loc.includes('大阪府') : JSON.stringify(v.pressed) !== JSON.stringify(c.saved)) fail(where, `applied without a press ${JSON.stringify(v.pressed)} "${v.loc}"`);
+        if (/JP-27/.test(v.url) || /JP-27|OPCG|PTCG|MTG/.test(JSON.stringify([v.ls['tcg.ev.filters'], v.ls['tcg.voices'], v.ls['tcg.sel']]))) fail(where, `setting used without a press ${v.url} ${JSON.stringify(v.ls)}`);
+        const lo = s.log.length;
+        await page.locator(c.hub ? '#hubMy' : '#myBtn').click();
+        await page.waitForTimeout(300);
+        v = await pg(page);
+        await c.after(where, page, s, v, lo);
+        if (JSON.stringify(v.ls).includes('personal')) fail(where, 'personal data in localStorage');
+      });
+    }
   }
 }
 

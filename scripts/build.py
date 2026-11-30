@@ -431,7 +431,6 @@ def render(pg):
 <style>:root{{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}}body{{margin:0;font:14px system-ui}}img{{max-width:100%}}[hidden]{{display:none!important}}</style>
 """
     page=flags(template).replace('/*PAGE*/null',json.dumps(pg['js'],ensure_ascii=False) if pg['js'] else 'null')
-    # code -> label of every registry title, for a logged-in account's マイカレンダー (LOGIN builds only)
     page=page.replace('/*REGLABELS*/{}',js({g['code']:g['label'] for g in REG}) if LOGIN_ENABLED else '{}')
     crumbs=''
     if pg['crumbs']:
@@ -517,8 +516,8 @@ PRIVACY_EFFECTIVE_VOICES_D1='2026-11-22'
 # PERSONAL: the revision that adds the home page's マイカレンダー (an account setting); published with LOGIN. Set it to the
 # day that code goes live.
 PRIVACY_EFFECTIVE_PERSONAL='2026-11-26'
-# PERSONAL_PAGES: マイカレンダー also sets the first filters of /releases/, /events/, /voices/ and the hubs; with LOGIN
-PRIVACY_EFFECTIVE_PERSONAL_PAGES='2026-11-29'
+# PERSONAL_PAGES: the マイカレンダー button on /releases/, /events/, /voices/ and the hubs; published with LOGIN
+PRIVACY_EFFECTIVE_PERSONAL_PAGES='2026-11-30'
 if LOGIN_ENABLED and not PRIVACY_EFFECTIVE_LOGIN:
     sys.exit('LOGIN_ENABLED=1 needs PRIVACY_EFFECTIVE_LOGIN in scripts/build.py: set it to the date login goes live (YYYY-MM-DD)')
 if LOGIN_ENABLED and not (PRIVACY_EFFECTIVE_PERSONAL and PRIVACY_EFFECTIVE_PERSONAL_PAGES):

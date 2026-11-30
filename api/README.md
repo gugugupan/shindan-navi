@@ -374,14 +374,6 @@ every scanned row twice). With eight games the busiest 東京都 day has 217 eve
 game, so the caches are shared): uncached ≤ 887 rows for 東京都 with 13 games (above), a median prefecture about a fifth,
 0 for months outside the data window. No `/events` row pages, no `/events/meta` (the picker shows no numbers there).
 Without a saved location the hub asks `/geo` (no D1); no guess (most crawlers) means no events request at all.
-A logged-in account with a マイカレンダー location: the same request for that location once the account answers (one
-more `/events/days` when it differs from the saved one; the saved one is then not used).
-
-**/events/ with マイカレンダー**: while the account's answer is pending the page starts without the saved titles /
-location (the `/geo` guess, asked at most once a visit); the first answer sets them up once (the account's location
-and titles with events, the same `/events/` queries and cache keys, no account id; a request only when the
-effective query changed). Any later account or setting change reloads the page (its usual 2-3 requests again). `/voices/` and `/releases/` filter what they already
-loaded (no request).
 
 **Today page** (`/`, `src/home.html`): no request without a saved location. With one, 2-3 requests per visit, all
 keys the `/events/` page uses too, with the saved `game`/`type` (not `days`): `/events/days` for this month (calendar

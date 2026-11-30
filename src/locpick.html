@@ -76,8 +76,7 @@ window.snLoc=(function(){
     const had=body.contains(document.activeElement)?document.activeElement.dataset.pref:null;
     const cn=opts.counts?opts.counts():null;
     const what=cn?`数字は${cn.filtered&&cn.all?'いまの絞り込み条件での':''}${cn.label}です。`:'';
-    // opts.visit: the pick is not saved (a logged-in account's マイカレンダー pages)
-    body.innerHTML=`<p class="note">都道府県かオンラインを1つ選びます。${opts.visit?'選んだ地域はこの閲覧のあいだだけ使います。':'選んだ地域は次回も使われます。'}${what}</p>`+
+    body.innerHTML=`<p class="note">都道府県かオンラインを1つ選びます。選んだ地域は次回も使われます。${what}</p>`+
       REGIONS.map(([r],ri)=>{
         const codes=Object.keys(PREF_REGION).filter(c=>PREF_REGION[c]===ri);
         return `<fieldset><legend><span>${esc(r)}</span></legend><div class="fc">${codes.map(c=>chip(c,cn)).join('')}</div></fieldset>`;
@@ -99,6 +98,6 @@ window.snLoc=(function(){
   });
   document.getElementById('prefClose').onclick=()=>dlg.close();
   return {PREF, ONLINE, locName, isLoc, countsFromMeta, open,
-    refresh(){ if(dlg.open&&opts) render(); }, close(){ if(dlg.open) dlg.close(); }, get isOpen(){ return dlg.open; }};
+    refresh(){ if(dlg.open&&opts) render(); }, get isOpen(){ return dlg.open; }};
 })();
 </script>

@@ -59,10 +59,8 @@ h1 .y{font-family:var(--mono);font-size:.42em;color:var(--muted);vertical-align:
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgb(0 0 0 / .12)}
 .count{color:var(--muted);font-size:13px;margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .count b{font-family:var(--mono);color:var(--ink)}
-/* マイカレンダー: the filters come from a logged-in account's setting (src/corner.html window.snPersonal); as the home pill */
-.mytag{flex:none;font-size:11px;font-weight:700;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:1px 7px;white-space:nowrap}
-.mynote{font-size:12px;color:var(--muted)}
-.mynote:empty{display:none}
+/* マイカレンダー opt-in button (LOGIN builds; shown for an account with a setting, src/corner.html window.snPersonal) */
+.chip.mybtn{flex:none;color:var(--accent);background:var(--accent-soft);border-color:transparent;font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:40vh;overflow-y:auto;padding-top:10px;border-top:1px solid var(--line)}
 /* Event games carry a fixed light/dark colour pair inline (--gl/--gd, palette in CLAUDE.md); release titles only a hue (--h). */
 [style*="--gl"]{--g:var(--gl);--gt:color-mix(in oklab,var(--gl) 65%,#000);--gtint:color-mix(in oklab,var(--gl) 12%,var(--surface))}
@@ -599,8 +597,8 @@ tbody tr.starred td.nm{font-weight:700}
           <option value="packN:-1">価格が高い順</option>
           <option value="game:1">タイトル順</option>
         </select>
-        <span class="mytag" id="myTag" hidden>マイカレンダー</span><span class="mynote" id="myNote"></span>
-        <span class="count" id="count"></span>
+<!--LOGIN-->        <button type="button" class="chip mybtn" id="myBtn" hidden>マイカレンダーで絞り込む</button>
+<!--/LOGIN-->        <span class="count" id="count"></span>
       </div>
       <div class="chips" id="chips" role="group" aria-label="タイトルで絞り込み"></div>
     </div>
@@ -645,7 +643,7 @@ tbody tr.starred td.nm{font-weight:700}
 const DATA = /*DATA*/;
 const OFFICIAL = /*OFFICIAL*/;
 const PAGE = /*PAGE*/null;
-// registry code -> title label (data/games.json; LOGIN builds): what a logged-in account's マイカレンダー can name
+// registry code -> release title label (data/games.json; LOGIN builds): what a マイカレンダー's titles are called here
 const REG_LABELS = /*REGLABELS*/{};
 /*GICON*/
 const DOW = ['日','月','火','水','木','金','土'];
@@ -692,29 +690,6 @@ const state = {
 };
 
 const track = (name, params) => { try { if (window.gtag) window.gtag('event', name, params || {}); } catch (e) {} };
-// マイカレンダー (LOGIN builds; src/corner.html window.snPersonal). guarded(): the session marker is set, unless the
-// account answered "logged in without a setting". While guarded, the title chips (not on hubs) and a hub's event
-// location live in page memory only, whoever chose them: never in tcg.sel / tcg.ev.filters, the account sync, links
-// or analytics values; the saved ones are not read. They start from the setting (none: all titles / the guess). The
-// first answer after a pending start sets them up again (restartMy); any later change of account or setting reloads.
-const PS = window.snPersonal;
-const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
-const guarded = () => !!PS&&PS.guarded();
-// the titles: personal = the chips came from the setting; noRel = none of its titles is on this page (all shown,
-// with a note)
-const my = {personal:false, noRel:false};
-// the chips a fresh start shows: guarded, the setting's titles with releases here (a month page: in its month), else
-// all; otherwise the saved ones
-function startSel(){
-  my.personal=false; my.noRel=false;
-  if(!guarded()) return new Set(store.get('tcg.sel',[]).filter(g=>counts[g]));
-  const c=myCal(); if(!c) return new Set();
-  const labels=c.games.map(x=>REG_LABELS[x]).filter(Boolean), here=g=>PAGE&&PAGE.month?DATA.some(d=>d.game===g&&d.date.startsWith(PAGE.month)):!!counts[g];
-  const on=labels.filter(here);
-  my.personal=true; my.noRel=labels.length>0&&!on.length;
-  return new Set(on);
-}
-if(!(PAGE&&PAGE.game)) state.sel=startSel();
 const starKey = d => d.id;
 // favourites used to be stored as "date|name"; map those to ids once, keep anything unknown as is
 const stars = new Set(store.get('tcg.stars',[]).map(k=>{
@@ -775,19 +750,7 @@ function filtered(){
 
 // The calendar, and every view of a month page, show one month: chip counts and the N 件 count are that month's.
 const monthScoped = () => state.view==='cal' || !!(PAGE&&PAGE.month);
-function renderMy(){
-  const t=document.getElementById('myTag'), n=document.getElementById('myNote');
-  t.hidden=!my.personal; n.textContent=my.personal&&my.noRel?'選んだタイトルの発売予定はありません（すべて表示）':'';
-}
-// the first account answer after a pending start: the chips as a fresh start would set them, keeping focus
-function restartSel(){
-  if(HUB||(PAGE&&PAGE.game)) return;
-  const f=document.activeElement&&document.getElementById('chips').contains(document.activeElement)?document.activeElement.dataset.g:null;
-  state.sel=startSel(); render();
-  if(f!=null) [...document.querySelectorAll('#chips .chip')].find(b=>b.dataset.g===f)?.focus();
-}
 function renderChips(){
-  renderMy();
   const el=document.getElementById('chips');
   if(HUB){ el.innerHTML=`<button class="chip starchip" aria-pressed="${state.starOnly}" data-star="1">★ お気に入り <em>${stars.size}</em></button>`; return; }
   const shown = state.chipsOpen ? chipOrder : chipOrder.filter(g=>DEFAULT_CHIPS.includes(g)||state.sel.has(g));
@@ -806,12 +769,23 @@ document.getElementById('chips').addEventListener('click',e=>{
   const g=b.dataset.g;
   if(b.dataset.star){ state.starOnly=!state.starOnly; store.set('tcg.starOnly',state.starOnly); track('filter_favorites',{on:state.starOnly}); render(); return; }
   if(!g){ state.sel.clear(); state.starOnly=false; store.set('tcg.starOnly',false); } else state.sel.has(g)?state.sel.delete(g):state.sel.add(g);
-  my.personal=false; my.noRel=false;
-  // guarded: this visit only, no title in analytics
-  if(guarded()) { if(g) track('filter_game',{}); }
-  else { store.set('tcg.sel',[...state.sel]); if(g) track('filter_game',{game:g, on:state.sel.has(g)}); }
-  render();
+  store.set('tcg.sel',[...state.sel]); if(g) track('filter_game',{game:g, on:state.sel.has(g)}); render();
 });
+// マイカレンダー (LOGIN builds; /releases/ and month pages): shown while the account has a setting (src/corner.html
+// window.snPersonal); pressing it is the same choice as picking the chips of its titles with releases here (a month
+// page: in its month; none: すべて)
+const myBtn=document.getElementById('myBtn'), PS=window.snPersonal;
+const myCal = () => PS&&PS.state()==='set' ? PS.get() : null;
+if(myBtn&&PS&&!HUB&&!(PAGE&&PAGE.game)){
+  const show=()=>{ myBtn.hidden=!myCal(); };
+  document.addEventListener('sn:personal',show); document.addEventListener('sn:user',show); show();
+  myBtn.addEventListener('click',()=>{
+    const c=myCal(); if(!c) return;
+    const here=g=>PAGE&&PAGE.month?DATA.some(d=>d.game===g&&d.date.startsWith(PAGE.month)):!!counts[g];
+    const on=[...new Set(c.games.map(x=>REG_LABELS[x]).filter(g=>g&&here(g)))];
+    state.sel=new Set(on); store.set('tcg.sel',on); on.forEach(g=>track('filter_game',{game:g, on:true})); render();
+  });
+}
 
 function pkBtn(d){
   const pr=d.pack?`<span class="pr">${esc(d.pack)}${d.box&&d.box!==d.pack?` · BOX ${esc(d.box)}${d.per_box?`（${d.per_box}パック）`:''}`:''}</span>`:'';
@@ -1255,9 +1229,6 @@ const EVH = HUB&&PAGE.eventsApi&&window.snLoc || null;
 const EV_KEY = 'tcg.ev.filters';
 const savedPref = () => { const s=store.get(EV_KEY,null); return (s&&typeof s.pref==='string'?s.pref.split(',').filter(EVH.isLoc)[0]:'')||''; };
 let evPref=EVH?savedPref():'', evGuess=false;
-// マイカレンダー: its location (else the guess; the saved one is ignored); evMine = the shown one is it; evVisit = picked
-// on this page while the account has a setting (this visit only)
-let evMine=false, evVisit='';
 const EVD={}; // `${pref}|${YYYY-MM}` -> 'loading' | 'error' | {date: {n, types}}
 const evOn = k => { if(!EVH||!evPref) return null; const m=EVD[evPref+'|'+k.slice(0,7)]; return m&&typeof m==='object'&&m[k]||null; };
 const evMonthLoaded = k => { const m=EVD[evPref+'|'+k.slice(0,7)]; return !!m&&typeof m==='object'; };
@@ -1295,9 +1266,7 @@ function evShort(x){
   const top=named.length<=3&&!rest?named:named.slice(0,2), r=x.n-top.reduce((t,[,n])=>t+n,0);
   return r?[...top,['ほか',r]]:top;
 }
-// (with a マイカレンダー the link carries no location: nothing of the setting goes into a URL)
-let restartLoc=()=>{};
-const evDayLink = k => '/events/?'+new URLSearchParams(guarded()?{game:HUB.code,range:'custom',from:k,to:k}:{game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
+const evDayLink = k => '/events/?'+new URLSearchParams({game:HUB.code,pref:evPref,range:'custom',from:k,to:k});
 function evPart(k){
   if(!EVH||!evPref||!evMonthLoaded(k)) return '';
   const x=evOn(k), loc=esc(EVH.locName(evPref)+(evGuess?'（推定）':''));
@@ -1306,43 +1275,43 @@ function evPart(k){
 }
 // the location in effect changed: its line, the counts and an open day dialog follow
 function locChanged(){ renderLoc(); render(); if(dlg.open&&dlgDay) openDay(dlgDay,true); }
+// マイカレンダー (LOGIN builds): its location, while the account has a setting with one
+const myLoc = () => { const c=myCal(); return c&&c.location&&EVH.isLoc(c.location)?c.location:''; };
 function renderLoc(){
   const el=document.getElementById('locLine');
   if(!EVH){ el.hidden=true; return; }
-  const name=evPref?EVH.locName(evPref)+(evGuess?'（推定）':''):'';
-  el.innerHTML=(evMine?'<span class="mytag">マイカレンダー</span>':'')+(evPref
+  const name=evPref?EVH.locName(evPref)+(evGuess?'（推定）':''):'', ml=myLoc();
+  el.innerHTML=(evPref
     ? `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog" aria-label="イベントの地域: ${esc(name)}（変更）">📍${esc(name)}<small>変更</small></button><span>の${esc(HUB.short)}イベント数を日ごとに表示</span>`
-    : `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog">📍地域を選ぶ</button><span>選ぶと日ごとのイベント数を表示します</span>`);
+    : `<button type="button" class="locbtn" id="hubLoc" aria-haspopup="dialog">📍地域を選ぶ</button><span>選ぶと日ごとのイベント数を表示します</span>`)
+    +(ml&&(ml!==evPref||evGuess)?'<button type="button" class="chip mybtn" id="hubMy">マイカレンダーの地域にする</button>':'');
   el.hidden=false;
 }
 if(EVH){
+  const pick=c=>{
+    const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{};
+    o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed();
+    evPref=c; evGuess=false; locChanged();
+    document.getElementById('hubLoc').focus();
+  };
   document.getElementById('locLine').addEventListener('click',e=>{
+    if(e.target.closest('#hubMy')){ const c=myLoc(); if(c) pick(c); return; }
     if(!e.target.closest('#hubLoc')) return;
-    EVH.open({current:()=>evGuess?'':evPref, visit:guarded(), onPick:c=>{
-      if(guarded()) evVisit=c;
-      else { evVisit=''; const s=store.get(EV_KEY,null), o=s&&typeof s==='object'?{...s}:{}; o.pref=c; store.set(EV_KEY,o); if(window.snPrefs) window.snPrefs.changed(); }
-      evPref=c; evGuess=false; evMine=false; locChanged();
-      document.getElementById('hubLoc').focus();
-    }});
+    EVH.open({current:()=>evGuess?'':evPref, onPick:pick});
   });
+  if(PS){ document.addEventListener('sn:personal',renderLoc); document.addEventListener('sn:user',renderLoc); }
   // the IP guess, asked once and only while nothing is saved
   let geo=null;
   const guess=()=>geo||(geo=fetch(`${PAGE.eventsApi}/geo`,{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(j=>j&&EVH.PREF[j.region_code]?j.region_code:'',()=>''));
-  // the location from the saved filters (マイカレンダー: its own, or this visit's pick), else the guess; re-run when
-  // they change (account sync, another tab, the account's setting)
-  // guarded: a location picked here, else the setting's (the saved one is not read)
-  const chosen = () => { if(!guarded()) return savedPref(); const c=myCal(); return evVisit || (c&&c.location&&EVH.isLoc(c.location)?c.location:''); };
+  // the location from the saved filters, else the guess; re-run when they change (account sync, another tab)
   async function syncLoc(){
-    const p=chosen(), mine=!!myCal()&&!evVisit&&!!p;
-    if(p){ if(p!==evPref||evGuess||mine!==evMine){ evPref=p; evGuess=false; evMine=mine; locChanged(); } return; }
-    if(evMine){ evMine=false; locChanged(); }
+    const p=savedPref();
+    if(p){ if(p!==evPref||evGuess){ evPref=p; evGuess=false; locChanged(); } return; }
     if(evPref&&!evGuess){ evPref=''; locChanged(); }
     const g=await guess();
-    if(!chosen()&&g&&(g!==evPref||!evGuess)){ evPref=g; evGuess=true; locChanged(); }
+    if(!savedPref()&&g&&(g!==evPref||!evGuess)){ evPref=g; evGuess=true; locChanged(); }
   }
   document.addEventListener('sn:prefs',syncLoc);
-  // the first account answer after a pending start (an open picker closes: its location may no longer be the shown one)
-  restartLoc=()=>{ EVH.close(); syncLoc(); };
   window.addEventListener('storage',e=>{ if(e.key===EV_KEY||e.key===null) syncLoc(); });
   renderLoc();
   syncLoc();
@@ -1370,7 +1339,6 @@ const deepDay=deep&&deep[1]==='d'&&/^\d{4}-\d{2}-\d{2}$/.test(deep[2])?deep[2]:n
 const deepMonth=deepItems.length?deepItems[0].date.slice(0,7):deepDay&&deepDay.slice(0,7);
 if(deepMonth&&months.includes(deepMonth)) state.month=deepMonth;
 render();
-if(PS) PS.watch(()=>{ restartSel(); restartLoc(); });
 if(deep){
   history.replaceState(history.state,'',location.pathname+location.search);
   if(HUB&&deepDay) openDay(deepDay);
