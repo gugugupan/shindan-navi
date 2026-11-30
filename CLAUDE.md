@@ -46,6 +46,7 @@ cd api && npm run dev:node -- --port 8787         # site + API on Node/SQLite (m
 VOICES_ENABLED=1 .venv/bin/python -I scripts/verify_release.py --base origin/main --today YYYY-MM-DD   # pre-merge gate: data diff, build as production (voices on), JSON-LD
 node tools/verify/voices-d1.mjs --today YYYY-MM-DD              # same dist/: /voices/ + home from D1 (importer, dev-node, SQLite; npm ci in api once)
 node tools/verify/browser.mjs --today YYYY-MM-DD                 # same date; headless Chrome, desktop + mobile (npm ci in tools/verify once)
+# intermediate runs / break-tests: add --viewport desktop|mobile (the width where the checked thing appears); the final pre-merge run uses the default (all)
 # login / account changes: both again on a LOGIN_ENABLED=1 build (browser.mjs then also runs its マイカレンダー checks)
 ```
 

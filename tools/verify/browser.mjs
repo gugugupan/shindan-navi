@@ -1,5 +1,7 @@
 // Drives the built dist/ in headless Chrome at desktop and mobile widths.
-// node tools/verify/browser.mjs [--today YYYY-MM-DD] [--out .verify]   (run verify_release.py first so dist/ matches --today)
+// node tools/verify/browser.mjs [--today YYYY-MM-DD] [--out .verify] [--viewport desktop|mobile|all]   (run verify_release.py first so dist/ matches --today)
+// --viewport runs only the checks at desktop widths (1280 / 1366 and their sweeps) or at phone widths (390 and its sweep); sections that
+// start at desktop width and sweep to 390 (hub いま話題 cards, home layout) belong to desktop. Only `all` is a full run.
 import { chromium } from 'playwright-core';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -10,6 +12,9 @@ import { snapshots as voiceSnapshots } from './voices-fixtures.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DIST = path.join(ROOT, 'dist');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const VIEWPORT_SEL = arg('--viewport', 'all');
+if (!['all', 'desktop', 'mobile'].includes(VIEWPORT_SEL)) { console.error(`unknown --viewport "${VIEWPORT_SEL}"; valid values: desktop, mobile, all`); process.exit(2); }
+const RUN = vp => VIEWPORT_SEL === 'all' || VIEWPORT_SEL === vp;
 const TODAY = arg('--today', new Date().toISOString().slice(0, 10));
 // /api/v1/voices as the Worker answers it after importing the made-up gate snapshots (tools/verify/voices-fixtures.mjs,
 // last one on --today); the server below serves it, so /voices/ and the home block work without the Worker (voices-d1.mjs runs the real one)
@@ -51,6 +56,7 @@ const PAGES = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/.pages.json'),
 const pages = PAGES.map(p => p.path).filter(p => p !== '/events/'); // needs the Worker API; see api/scripts/preview-check.mjs
 const pageGame = Object.fromEntries(PAGES.map(p => [p.path, p.js && p.js.game]));
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, mobile: { width: 390, height: 844, isMobile: true, hasTouch: true } };
+const VPS = Object.entries(VIEWPORTS).filter(([vp]) => RUN(vp));
 fs.mkdirSync(OUT, { recursive: true });
 
 const fails = [];
@@ -186,7 +192,7 @@ async function headerProblem(page, width) {
 }
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 
-for (const [vp, opt] of Object.entries(VIEWPORTS)) {
+for (const [vp, opt] of VPS) {
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   for (const p of pages) {
@@ -289,7 +295,7 @@ for (const [vp, opt] of Object.entries(VIEWPORTS)) {
 // / is the today page: today (Asia/Tokyo) from the embedded releases, favourites first, the saved location's events
 // from at most 2 API requests (stubbed here; none without a location), and day deep links into /releases/.
 const WEEK1 = new Date(Date.parse(`${TODAY}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
-for (const [vp, opt] of Object.entries(VIEWPORTS)) {
+for (const [vp, opt] of VPS) {
   const where = `${vp} /`;
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -458,7 +464,7 @@ for (const [vp, opt] of Object.entries(VIEWPORTS)) {
 // topics, else all; nothing written. Hidden once the snapshot is more than 7 days old. Without a location the only API
 // calls are the voices endpoints (/voices/latest, and /voices once a row opens /voices/). The clock is the latest
 // snapshot's day, so the block shows whatever --today is; the 7 / 8-day checks below cover hiding it.
-for (const [vp, opt] of HAS_VOICES ? Object.entries(VIEWPORTS) : []) {
+for (const [vp, opt] of HAS_VOICES ? VPS : []) {
   const where = `${vp} / いま話題`;
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -611,7 +617,7 @@ for (const [vp, opt] of HAS_VOICES ? Object.entries(VIEWPORTS) : []) {
 // today + 6 days, one tab stop (arrow keys / Home / End), counting the titles' releases and, this month, their events
 // from the same /days answer (2 API requests as before; next-month days show – and link the day view). Tomorrow is open
 // at first. 今日発売 follows the titles too (favourites stay), with a link to the other titles' releases.
-for (const [vp, opt] of Object.entries(VIEWPORTS)) {
+for (const [vp, opt] of VPS) {
   const where = `${vp} / strip`;
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1009,7 +1015,7 @@ for (const [vp, opt] of Object.entries(VIEWPORTS)) {
 }
 // /events/ with a stubbed API: today's events in Tokyo. The day view's 今日 returns to the calendar without saving
 // リスト as the default view; phones show the count without opening 絞り込み.
-for (const [vp, opt] of HAS_EVENTS ? Object.entries(VIEWPORTS) : []) {
+for (const [vp, opt] of HAS_EVENTS ? VPS : []) {
   const where = `${vp} /events/`;
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1081,7 +1087,7 @@ for (const [vp, opt] of HAS_EVENTS ? Object.entries(VIEWPORTS) : []) {
     vis.find(i => i.approx && i.thumb), vis.find(i => !i.thumb)].filter(Boolean).map(i => [i.id, i])).values()];
   if (!picks.length) fail('/item/', 'no item pages built');
   const checked = new Set();
-  for (const [vp, opt] of Object.entries(VIEWPORTS)) for (const [n, it] of picks.entries()) for (const dark of n === 0 ? [false, true] : [false]) {
+  for (const [vp, opt] of VPS) for (const [n, it] of picks.entries()) for (const dark of n === 0 ? [false, true] : [false]) {
     const where = `${vp} /item/${it.id}/${dark ? ' dark' : ''}`;
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: dark ? 'dark' : 'light' });
@@ -1155,7 +1161,7 @@ for (const [vp, opt] of HAS_EVENTS ? Object.entries(VIEWPORTS) : []) {
   }
   const picks = [...new Map([arch.find(a => a.thumb && fs.existsSync(path.join(DIST, a.thumb))), arch[arch.length - 1]].filter(Boolean).map(a => [a.id, a])).values()];
   const checked = new Set();
-  for (const [vp, opt] of picks.length ? Object.entries(VIEWPORTS) : []) for (const it of picks) {
+  for (const [vp, opt] of picks.length ? VPS : []) for (const it of picks) {
     const where = `${vp} /item/${it.id}/ archived`;
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1206,7 +1212,7 @@ for (const [vp, opt] of HAS_EVENTS ? Object.entries(VIEWPORTS) : []) {
 // game on desktop, bars when one game is selected, a dot per game on phones) on the right days, the day, game and topic
 // dialogs, the list view and its この日のまとめ links, the filters and safe X links; shares that add up to 100%, one freshness line per snapshot, the dialog in the URL hash
 // and the copied topic link, 🆕 only with an older snapshot, one tab stop per day.
-for (const [vp, opt] of HAS_VOICES ? Object.entries(VIEWPORTS) : []) {
+for (const [vp, opt] of HAS_VOICES ? VPS : []) {
   const where = `${vp} /voices/`;
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1433,7 +1439,7 @@ if (HAS_EVENTS) {
     time_precision: 'datetime', starts_at: `${TODAY}T${i < 100 ? String(10 + (i % 9)).padStart(2, '0') : '21'}:00:00+09:00`, timezone: 'Asia/Tokyo',
     attendance_mode: 'offline', venue: { name: `店 ${i}` }, source_url: 'https://example.com/', event_status: 'scheduled' });
   const sec = `#list .ag[data-day="${TODAY}"]`;
-  for (const scroll of [false, true]) {
+  for (const scroll of RUN('desktop') ? [false, true] : []) {
     const where = `desktop /events/ list today${scroll ? ' scrolled' : ''}`;
     const { ctx, page, bad } = await eventsPage('desktop', 130, evt, scroll ? 800 : 0);
     try {
@@ -1456,6 +1462,7 @@ if (HAS_EVENTS) {
     await ctx.close();
   }
   // phone day view with a map: it sticks under the toolbar, a pin tap keeps the map and the card in view; short screens get a static map
+  if (RUN('mobile')) {
   const geo = i => ({ ...evt(100 + i), id: `g${i}`, name: `G${i}`, venue: { name: `店 ${i}`, geo: { lat: 35.6 + i / 100, lng: 139.7 } } });
   const where = 'mobile /events/ day map';
   const { ctx, page, bad } = await eventsPage('mobile', 14, geo);
@@ -1475,6 +1482,7 @@ if (HAS_EVENTS) {
   for (const b of [...new Set(bad)]) fail(where, b);
   console.log(`  ${where.padEnd(22)} checked`);
   await ctx.close();
+  }
 }
 // Event rows (src/evrow.html) on /events/ day views and the home page's columns: display names without month markers,
 // identical events of a day as one row that expands to its stores (count from the loaded rows, 以上 while the day has
@@ -1500,7 +1508,7 @@ if (HAS_EVENTS) {
     .sort((a, b) => a.starts_at < b.starts_at ? -1 : 1);
   const MARK = /月開催|【26\/11】|【2026年/;
   const until = new Date(Date.parse(`${TODAY}T00:00:00Z`) + 92 * 864e5).toISOString().slice(0, 10);
-  for (const [vp, opt] of Object.entries(VIEWPORTS)) {
+  for (const [vp, opt] of VPS) {
     const where = `${vp} event rows`;
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1657,7 +1665,7 @@ if (HAS_EVENTS) {
 }
 // /events/ list at 20:00: 50 started stores of one event on the first page, 10 upcoming on the second (delayed). A group
 // opened (and focused) before the last page keeps open and focused when the order switches to upcoming-first.
-if (HAS_EVENTS) {
+if (HAS_EVENTS && RUN('desktop')) {
   const where = 'desktop event group paging';
   const mk = i => ({ id: `p${i}`, name: 'スタンダードバトル（11月開催）', game_code: 'OPCG', game_codes: ['OPCG'], starts_on: TODAY, time_precision: 'datetime',
     starts_at: `${TODAY}T${i < 50 ? '10' : '21'}:00:00+09:00`, timezone: 'Asia/Tokyo', attendance_mode: 'in_person', venue: { name: `店 ${i}` },
@@ -1686,7 +1694,7 @@ if (HAS_EVENTS) {
 // name link; page 2 brings a second store of the same event, so the row moves into a new group: the group opens and the
 // row's source link (on / the venue link) keeps focus. On / a shared event has a row in two columns: a re-render keeps
 // focus in the column it was in.
-if (HAS_EVENTS) {
+if (HAS_EVENTS && RUN('desktop')) {
   const SAME = { name: '交流会（11月開催）', group: { name: '交流会', category: 'casual', event_type_code: 'meetup' } };
   {
     const where = 'desktop event row joins group';
@@ -1783,7 +1791,7 @@ if (HAS_EVENTS) {
   const onDay = d => [...topics.values()].filter(t => t.first <= d && d <= t.last).length;
   const addDay = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
   const nowN = HAS_VOICES && latest && (Date.parse(TODAY) - Date.parse(latest.date)) / 864e5 <= 7 ? latest.topics.filter(t => t.game === code).length : null;
-  for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile })) for (const scheme of ['light', 'dark']) {
+  for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile }).filter(([k]) => RUN(k))) for (const scheme of ['light', 'dark']) {
     const where = `${vp} ${scheme} hub ${pick.path}`;
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: scheme });
@@ -1863,7 +1871,7 @@ if (HAS_EVENTS) {
     await ctx.close();
   }
   // a failed voices API leaves the releases and hides every 話題 part
-  if (HAS_VOICES) {
+  if (HAS_VOICES && RUN('desktop')) {
     const ctx = await browser.newContext({ viewport: VIEWPORTS.desktop, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
     const page = await ctx.newPage(), bad = [];
     await page.clock.setFixedTime(new Date(`${TODAY}T12:00:00+09:00`));
@@ -1887,7 +1895,7 @@ if (HAS_EVENTS) {
       return top.map(([l, k]) => `${l}\u00a0${k}`).join('') + (r ? `ほか\u00a0${r}` : ''); };
     const ym = TODAY.slice(0, 7), nx = new Date(Date.parse(`${ym}-28T00:00:00Z`) + 4 * 864e5).toISOString().slice(0, 7);
     const mdays = Array.from({ length: 31 }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`).filter(d => new Date(`${d}T00:00:00Z`).toISOString().startsWith(d));
-    for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile })) for (const scheme of ['light', 'dark']) {
+    for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile }).filter(([k]) => RUN(k))) for (const scheme of ['light', 'dark']) {
       const where = `${vp} ${scheme} hub events ${evHub.path}`;
       const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
         hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: scheme });
@@ -1945,7 +1953,7 @@ if (HAS_EVENTS) {
     }
     // an events hub with nothing upcoming opens on the Tokyo month even when no title has a release in it (fixture: the
     // page's DATA without this month and without the game's later items): that month's /days, no note, 今日 stays there
-    {
+    if (RUN('desktop')) {
       const where = `hub events ${evHub.path} nothing upcoming`;
       const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
       const page = await ctx.newPage(), days = [], bad = [];
@@ -1973,7 +1981,7 @@ if (HAS_EVENTS) {
     }
     // a game without events: no location line, no geo or events request
     const noEv = HUBS.find(h => !h.js.eventsApi);
-    if (noEv) {
+    if (noEv && RUN('mobile')) {
       const ctx = await browser.newContext({ viewport: VIEWPORTS.mobile, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
       const page = await ctx.newPage(), reqs = [];
       page.on('request', r => { if (/\/api\/v1\/(geo|events)/.test(r.url())) reqs.push(r.url()); });
@@ -1983,7 +1991,7 @@ if (HAS_EVENTS) {
     }
   }
   // more topics than lanes, crossing a week boundary: 4 bars a week in the right grid columns, the rest counted per day
-  if (HAS_VOICES) {
+  if (HAS_VOICES && RUN('desktop')) {
     const where = 'hub lanes';
     const code = pick.js.hub.code, ym = TODAY.slice(0, 7);
     // the first Saturday of the month on or after the 8th: every fixture topic runs Thu..Mon across that week end
@@ -2016,7 +2024,7 @@ if (HAS_EVENTS) {
   // every hub at 1366 / 390 in both themes: no errors or horizontal scroll, one h1, the switcher lists every hub with the
   // current one marked; screenshots of the hubs added after the ten former title pages (M3)
   const FORMER = new Set(['pokemon', 'onepiece', 'mtg', 'yugioh', 'duelmasters', 'weiss', 'unionarena', 'gundam', 'dragonball', 'digimon']);
-  for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile })) for (const scheme of ['light', 'dark']) {
+  for (const [vp, opt] of Object.entries({ desktop: { width: 1366, height: 900 }, mobile: VIEWPORTS.mobile }).filter(([k]) => RUN(k))) for (const scheme of ['light', 'dark']) {
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: scheme });
     for (const h of HUBS) {
@@ -2049,7 +2057,7 @@ if (HAS_EVENTS) {
   // いま話題 as cards (as on /): a snapshot of today with five topics of the hub's game; >= 3 columns at 1366, one on
   // phones (also at 280px), one link per card named by its title, no game chip, 新 on the new topic, the runtime font,
   // equal heights per row; a snapshot over 7 days old hides the section
-  if (HAS_VOICES) {
+  if (HAS_VOICES && RUN('desktop')) {
     const where = 'hub いま話題 cards';
     const st5 = ['new', 'continuing', 'cooling', 'new', 'continuing'];
     const fx = st5.map((status, i) => ({ id: `fx-now-${i}`, game: code, title: `カード${i}の話題（検証用）`, summary: '要約'.repeat(20 + i * 8), attitude: ['positive', 'negative', 'mixed', 'neutral', 'positive'][i],
@@ -2138,7 +2146,7 @@ if (HAS_EVENTS) {
 // vol. numbers kept, prices on the right), events one collapsible row per game (closed when the day has several, open
 // when one), zero days without a count; 発売 left, イベント and いま話題 stacked on the right from 901px, one column
 // below; no sideways scroll at 1366 / 1024 / 390 / 280 in both themes. Made-up releases replace the build's.
-if (HAS_EVENTS) {
+if (HAS_EVENTS && RUN('desktop')) {
   const where = 'home layout A';
   const day = n => new Date(Date.parse(`${TODAY}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
   const D2 = day(2);
@@ -2285,7 +2293,7 @@ if (HAS_EVENTS) {
   // phones show dots on the calendar: the day dialog (latest snapshot) has the chips and cards
   const vday = HAS_VOICES && VOICE_SNAPS.at(-1)?.date;
   if (HAS_VOICES) targets.push(['/voices/', '.gi']);
-  for (const [vp, opt] of Object.entries(VIEWPORTS)) for (const scheme of ['light', 'dark']) for (const [p, need] of targets) {
+  for (const [vp, opt] of VPS) for (const scheme of ['light', 'dark']) for (const [p, need] of targets) {
     const where = `${vp} ${scheme} ${p.split('?')[0]} icons`;
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: scheme });
@@ -2361,7 +2369,7 @@ if (HAS_EVENTS) {
   const SHARED = (i, codes) => ({ id: `gl${i}`, name: `GL${i}`, game_code: codes[0], game_codes: codes, starts_on: TODAY, time_precision: 'datetime',
     starts_at: `${TODAY}T18:00:00+09:00`, timezone: 'Asia/Tokyo', attendance_mode: 'offline', venue: { name: `店 ${i}` }, source_url: 'https://example.com/', event_status: 'scheduled' });
   const EVS = [SHARED(0, ['OPCG', 'UATCG']), SHARED(1, ['PTCG']), SHARED(2, ['OPCG'])];
-  for (const [vp, opt] of Object.entries(VIEWPORTS)) {
+  for (const [vp, opt] of VPS) {
     const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
       hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
     const page = await ctx.newPage();
@@ -2578,7 +2586,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
   const CHIP_WS = CHIP.WS;
   const label = codes => codes.length ? codes.slice(0, 4).map(c => CHIP[c]).join('・') + (codes.length > 4 ? ` ほか${codes.length - 4}` : '') : 'すべて';
 
-  for (const vp of Object.keys(VIEWPORTS)) {
+  for (const vp of Object.keys(VIEWPORTS).filter(RUN)) {
     const where = `${vp} マイカレンダー`;
     const s = { who: 'uA', accts: ACCTS(), meDelay: 3000, put: 200, log: [], puts: [] };
     const { ctx, page } = await open(vp, s);
@@ -2834,7 +2842,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       await page.waitForFunction(() => document.getElementById('hsM').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'deletion kept the personal view'));
     }],
   ];
-  for (const [name, init, run] of cases) {
+  for (const [name, init, run] of RUN('desktop') ? cases : []) {
     const where = `マイカレンダー ${name}`;
     const s = { accts: ACCTS(), put: 200, log: [], puts: [], ...init };
     if (init.set) s.accts[init.who].prefs.personal_calendar = init.set;
@@ -2938,7 +2946,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
         // the press asks /me again first
         await page.waitForFunction(id => { const b = document.getElementById(id); return !b || !b.disabled; }, c.hub ? 'hubMy' : 'myBtn', { timeout: 5000 }); };
       // with a setting: the button, nothing applied until it is pressed, then the normal choice
-      for (const vp of Object.keys(VIEWPORTS)) {
+      for (const vp of Object.keys(VIEWPORTS).filter(RUN)) {
         await run1(`マイカレンダー ${p} ${vp}`, p, { who: 'uA', meDelay: 500 }, async (page, s) => {
           const where = `マイカレンダー ${p} ${vp}`;
           await btnShown(where, page);
@@ -2957,7 +2965,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       }
       // logged out in another window (the session is gone, this page was not told): a press applies nothing and the
       // button goes
-      await run1(`マイカレンダー ${p} stale`, p, { who: 'uA' }, async (page, s) => {
+      if (RUN('desktop')) await run1(`マイカレンダー ${p} stale`, p, { who: 'uA' }, async (page, s) => {
         const where = `マイカレンダー ${p} stale`;
         await btnShown(where, page);
         await page.waitForTimeout(300);
@@ -2982,7 +2990,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       }
       return null;
     })();
-    if (monthNav) await run1(`マイカレンダー ${monthNav.path} next month`, monthNav.path, { who: 'uA', set: { location: null, games: [monthNav.code] } }, async (page, s) => {
+    if (monthNav && RUN('desktop')) await run1(`マイカレンダー ${monthNav.path} next month`, monthNav.path, { who: 'uA', set: { location: null, games: [monthNav.code] } }, async (page, s) => {
       const where = `マイカレンダー ${monthNav.path} next month`;
       await page.waitForFunction(() => !document.getElementById('myBtn').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'button never shown'));
       await page.locator('#nextM').click();
@@ -2992,7 +3000,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       if (JSON.stringify(v.pressed) !== JSON.stringify([monthNav.label])) fail(where, `chips ${JSON.stringify(v.pressed)} (want ${JSON.stringify([monthNav.label])} from the month on screen)`);
     }, { ls: { ...PLS, 'tcg.view': JSON.stringify('cal') } });
     // none of its titles has releases: すべて, and ★ お気に入り ends too (as the すべて chip)
-    await run1('マイカレンダー /releases/ no titles', '/releases/', { who: 'uA', set: { location: null, games: [] } }, async (page, s) => {
+    if (RUN('desktop')) await run1('マイカレンダー /releases/ no titles', '/releases/', { who: 'uA', set: { location: null, games: [] } }, async (page, s) => {
       const where = 'マイカレンダー /releases/ no titles';
       await page.waitForFunction(() => !document.getElementById('myBtn').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'button never shown'));
       if (!(await pg(page)).star) fail(where, '★ お気に入り was not on before the press');
@@ -3007,5 +3015,5 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
 await browser.close();
 server.close();
 for (const f of fails) console.log('FAIL', f);
-console.log('RESULT', fails.length ? 'FAIL' : 'PASS', `(${fails.length} fail) screenshots: ${OUT}`);
+console.log('RESULT', fails.length ? 'FAIL' : 'PASS', `(${fails.length} fail) viewports: ${VIEWPORT_SEL === 'all' ? 'all (desktop + mobile)' : VIEWPORT_SEL + ' ONLY, not a full run'} screenshots: ${OUT}`);
 process.exit(fails.length ? 1 : 0);
