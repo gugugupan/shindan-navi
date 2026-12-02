@@ -100,6 +100,7 @@ describe('game registry', () => {
 
   it('gives the voices importer the events games first, then the others', () => {
     expect(voiceGames()).toEqual([...EV, ...REG.filter((g) => !g.sources.events)].filter((g) => g.sources.voices).map((g) => g.code));
-    expect(voiceGames()).toEqual(['OPCG', 'UATCG', 'CONAN', 'PTCG', 'GCG', 'DBFW', 'BS', 'DCG', 'WS', 'VG', 'SVE', 'HOCG', 'LLOCG', 'MTG', 'YGO', 'DM']);
+    expect(voiceGames()).toEqual(['OPCG', 'UATCG', 'CONAN', 'PTCG', 'GCG', 'DBFW', 'BS', 'DCG', 'WS', 'VG', 'SVE', 'HOCG', 'LLOCG', 'MTG', 'YGO', 'DM',
+      'LYCEE', 'FFTCG', 'ZX', 'WIXOSS', 'VOBACA', 'RUSH', 'DCROSS', 'OSICA', 'FAB', 'XSTARS', 'ACG', 'HP']);
   });
 });

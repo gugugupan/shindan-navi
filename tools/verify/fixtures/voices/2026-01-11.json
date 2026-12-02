@@ -59,6 +59,31 @@
       "source": "grok-app"
     },
     {
+      "id": "dcross-fixture-set",
+      "game": "DCROSS",
+      "title": "（検証用）新セットの発表",
+      "summary": "架空の新セットが発表され、イラストの出来を楽しみにする声が多い。",
+      "attitude": "positive",
+      "share": {
+        "positive": 6,
+        "negative": 1,
+        "neutral": 1
+      },
+      "volume": "high",
+      "voices": [
+        "イラストが楽しみという声",
+        "収録枚数が気になるという声"
+      ],
+      "reacting_to": null,
+      "window": {
+        "from": "2026-01-09",
+        "to": "2026-01-11"
+      },
+      "first_seen": "2026-01-11",
+      "status": "new",
+      "source": "grok-app"
+    },
+    {
       "id": "opcg-fixture-reprint",
       "game": "OPCG",
       "title": "（検証用）再録カードの発表",

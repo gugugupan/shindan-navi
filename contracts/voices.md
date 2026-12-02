@@ -53,16 +53,35 @@ before this decision and stay in Git history (not rewritten).
 
 Every code has a fixed light/dark colour pair (registry `colour`), from the `/events/` game palette (CLAUDE.md › Event game
 palette, slots 1-13: `OPCG`, `UATCG`, `CONAN`, `PTCG`, `GCG`, `BS`, `DCG`, `DBFW`, `WS`, `VG`, `SVE`, `HOCG`, `LLOCG`).
-The titles without events take the next slots, so `/events/` can adopt the same ones if it ever lists them:
+The titles without events take the next slots, so `/events/` can adopt the same ones if it ever lists them (14-16 the first three, 17-28 the twelve
+release-only titles added 2026-12-02; 28 codes in all):
 
 | # | Game | Light | Dark |
 | --- | --- | --- | --- |
 | 14 | `MTG` | `#534077` | `#8a76b2` |
 | 15 | `DM` (デュエル・マスターズ) | `#4d19e6` | `#825eed` |
 | 16 | `YGO` (遊戯王OCG) | `#562d29` | `#b46b64` |
+| 17 | `DCROSS` (DIVINE CROSS) | `#766496` | `#d9c6fe` |
+| 18 | `FFTCG` (FFTCG) | `#717df7` | `#7783fe` |
+| 19 | `FAB` (Flesh and Blood) | `#b959c2` | `#f592fe` |
+| 20 | `HP` (Harry Potter) | `#4a9aa7` | `#9eedfb` |
+| 21 | `OSICA` (OSICA) | `#ae8257` | `#b4885c` |
+| 22 | `WIXOSS` (WIXOSS) | `#a9164e` | `#e85981` |
+| 23 | `XSTARS` (Xross Stars) | `#5c737b` | `#aac3cc` |
+| 24 | `ZX` (Z/X) | `#375020` | `#cbeab3` |
+| 25 | `ACG` (アニマルカードゲーム) | `#6d1e92` | `#d085fc` |
+| 26 | `VOBACA` (バボカ!!) | `#9146b8` | `#aa5fd3` |
+| 27 | `LYCEE` (リセ) | `#8d783f` | `#c5af75` |
+| 28 | `RUSH` (遊戯王ラッシュデュエル) | `#624c4a` | `#9e8583` |
 
 15 and 16 were picked (2026-11-20) the palette's way: greedily maximising the worst OKLab ΔE×100 against slots 1-14 in
 both themes (normal ≥10.0, simulated protan / deutan ≥5.4), ≥3:1 on white (light) and on `#181b27` (dark).
+17-28 were picked (2026-12-02) the same greedy way, one slot at a time against every earlier slot (1-16 and the new ones before it), in both
+themes, over OKLCH hue / chroma / lightness candidates (score = min of normal, 1.8 × protan, 1.8 × deutan). That many colours cannot
+keep the 10.0 / 5.4 of the first slots, and the legacy pairs already sit at 9.2 / 4.6, so the check is per new slot, not a blanket
+minimum: each of 17-28 is ≥3:1 on white (light) and on `#181b27` (dark) (lowest 3.25 light, 4.32 dark), and its worst ΔE×100 against the
+earlier slots is ≥6.4 normal and ≥3.6 protan / deutan in both themes (slot 28 is the floor; 17-20 are ≥8.1 / ≥4.4). Colour is never the only cue: every chip and
+card carries the name.
 The list is the rows with `sources.voices` of the game registry (`data/games.json`, `contracts/games.md`; the events
 games in `/events/` order, then the others); the importer refuses other codes, build.py embeds the codes, names, chips
 and colours into `/voices/` and the home block. Add or flag a row there (and the colour here) before writing topics for

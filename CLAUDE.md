@@ -107,12 +107,13 @@ themes, under normal vision and simulated protan/deutan (OKLab ΔE×100; dataviz
 | 11 | SVE | `#4d6f2a` | `#85b950` |
 | 12 | HOCG | `#a96660` | `#cfadaa` |
 | 13 | LLOCG | `#366063` | `#62a1a7` |
-| 14 | (next) | `#534077` | `#8a76b2` |
+| 14 | (MTG) | `#534077` | `#8a76b2` |
+| 15-28 | the voices-only games | `contracts/voices.md` › Game codes | |
 
 Worst pair, normal vision / protan-deutan: the first 8 games 10.4 / 7.9 (the old hue-only eight: 7.6 / 4.5); all 14
 9.2 / 4.6 (the 13 current games are no worse). Fourteen categories cannot reach the dataviz targets (15 / 8; the
 validator FAILs them and the darkest / palest slots sit outside its lightness band on purpose), so the names stay
-mandatory. 遊戯王 has no colour: KONAMI's terms forbid scraping, so `/events/` only links to its official search.
+mandatory. Slots 15-28 (DM, YGO and the 12 release-only titles added to 話題カレンダー on 2026-12-02) are listed with their per-slot ΔE / contrast check in `contracts/voices.md`. 遊戯王 has no colour: KONAMI's terms forbid scraping, so `/events/` only links to its official search.
 
 ## Gotchas
 

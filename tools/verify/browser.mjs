@@ -2510,7 +2510,7 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
   const NAME = Object.fromEntries(REG.map(g => [g.code, g.label]));
   const EVC = REG.filter(g => g.sources.events).sort((a, b) => a.sources.events.sort - b.sources.events.sort).map(g => g.code);
   const evOrder = codes => EVC.filter(c => codes.includes(c));
-  const fx = [['MTG', 'MTG テストセット'], ['ONE PIECE', 'ONE PIECE テストパック'], ['DIVINE CROSS', 'DIVINE CROSS テストデッキ'], ['UNION ARENA', 'UNION ARENA テストパック'], [NAME.LYCEE, `${NAME.LYCEE} テストブースター`]]
+  const fx = [['MTG', 'MTG テストセット'], ['ONE PIECE', 'ONE PIECE テストパック'], ['DIVINE CROSS', 'DIVINE CROSS テストデッキ'], ['UNION ARENA', 'UNION ARENA テストパック'], [NAME.LYCEE, `${NAME.LYCEE} テストブースター`], [NAME.HOLOBEAT, `${NAME.HOLOBEAT} テストブースター`]]
     .map(([game, name], i) => ({ id: `ifxp${i}`, date: TODAY, game, name, pack: '500円' }));
   const evs = ['OPCG', 'PTCG', 'UATCG', 'WS'].map((code, i) => ({ id: `p${i}`, name: `テスト大会 ${code}`, game_code: code, game_codes: [code], starts_on: TODAY,
     time_precision: 'datetime', starts_at: `${TODAY}T20:00:00+09:00`, timezone: 'Asia/Tokyo', attendance_mode: 'offline', venue: { name: `店 ${i}` },
@@ -2698,8 +2698,9 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       d = await dlg();
       const login = await page.locator('#hsLogin a').getAttribute('href').catch(() => null);
       if (d.acct || d.ok !== 'この内容で表示' || !(await page.locator('#hsLogin').isVisible()) || login !== '/api/v1/auth/google/start?return=%2F') fail(where, `logged-out dialog ${JSON.stringify(d)} ${login}`);
-      // logged out, the picker offers the saved filters' titles only (no release-only title)
-      if (await page.locator('#hsTitles [data-t="LYCEE"]').count()) fail(where, 'logged-out picker offers release-only titles');
+      // logged out, the picker offers the saved filters' titles and the voices games only (no release-only title)
+      if (await page.locator('#hsTitles [data-t="HOLOBEAT"]').count()) fail(where, 'logged-out picker offers release-only titles');
+      if (HAS_VOICES && !(await page.locator('#hsTitles [data-t="LYCEE"]').count())) fail(where, 'logged-out picker lacks the voices game LYCEE');
       await page.locator('#hsCancel').click();
       clean(where, await view(page), 'JP-40');
     } catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
@@ -2748,12 +2749,12 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
       topicsOk(where, v, ['MTG']);
     }],
     // a release-only registry title: offered, shown, and the release filter keeps to it
-    ['release-only title', { who: 'uA', set: { location: null, games: ['LYCEE'] } }, async (where, page, s) => {
+    ['release-only title', { who: 'uA', set: { location: null, games: ['HOLOBEAT'] } }, async (where, page, s) => {
       const v = await view(page);
-      if (!v.mine || !v.pill.includes(CHIP.LYCEE || NAME.LYCEE) || JSON.stringify(v.groups) !== JSON.stringify([NAME.LYCEE])) fail(where, `pill "${v.pill}" releases ${JSON.stringify(v.groups)}`);
-      topicsOk(where, v, ['LYCEE']);
+      if (!v.mine || !v.pill.includes(CHIP.HOLOBEAT || NAME.HOLOBEAT) || JSON.stringify(v.groups) !== JSON.stringify([NAME.HOLOBEAT])) fail(where, `pill "${v.pill}" releases ${JSON.stringify(v.groups)}`);
+      topicsOk(where, v, ['HOLOBEAT']);
       await page.locator('#hsBtn').click();
-      if (await page.locator('#hsTitles [data-t="LYCEE"]').getAttribute('aria-pressed') !== 'true') fail(where, 'LYCEE not offered / pressed in the dialog');
+      if (await page.locator('#hsTitles [data-t="HOLOBEAT"]').getAttribute('aria-pressed') !== 'true') fail(where, 'HOLOBEAT not offered / pressed in the dialog');
       await page.keyboard.press('Escape');
     }],
     // another tab logged out and in as another account: shown again (back/forward cache), the stale view and its open

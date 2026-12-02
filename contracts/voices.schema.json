@@ -27,7 +27,7 @@
       "required": ["id", "game", "title", "summary", "attitude", "share", "volume", "voices", "reacting_to", "window", "first_seen", "status", "source"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$", "description": "Stable across snapshots while the topic continues." },
-        "game": { "type": "string", "pattern": "^[A-Z]{2,6}$", "description": "Game code: an /events/ code (OPCG, PTCG, …) or MTG / YGO / DM; list in contracts/voices.md." },
+        "game": { "type": "string", "pattern": "^[A-Z]{2,6}$", "description": "Game code: an /events/ code (OPCG, PTCG, …) or another voices game (MTG, YGO, DM, …); list in contracts/voices.md." },
         "title": { "type": "string", "minLength": 1, "maxLength": 40 },
         "summary": { "type": "string", "minLength": 1, "maxLength": 160, "description": "Our own words, 1-2 sentences." },
         "attitude": { "enum": ["positive", "negative", "mixed", "neutral"] },

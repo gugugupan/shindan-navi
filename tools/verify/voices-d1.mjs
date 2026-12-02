@@ -81,6 +81,10 @@ try {
     const ids = await page.$$eval('#list article.tc', (as) => as.map((a) => a.dataset.topic));
     if (ids.length !== files.reduce((n, s) => n + s.topics.length, 0)) fail(where, `${ids.length} cards in the list`);
     if (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) > 1) fail(where, 'scrolls horizontally');
+    // DCROSS (no hub): its card names the game as plain text, with the registry chip colour
+    const dc = await page.locator('#list article.tc[data-topic="dcross-fixture-set"]').evaluate((el) => ({ tag: el.querySelector('.tag')?.textContent.trim(), links: el.querySelectorAll('.tag a, a.gl').length, colour: el.style.getPropertyValue('--gl') || getComputedStyle(el).getPropertyValue('--gl') })).catch(() => null);
+    if (!dc || !dc.tag.includes('DIVINE CROSS') || dc.links) fail(where, `DCROSS card ${JSON.stringify(dc)}`);
+    if (!(await page.locator('#games button[data-v="DCROSS"]').count())) fail(where, 'no DCROSS game filter chip');
     await shot(page, 'voices-list');
     await page.locator('#list a.vsl').first().click();
     await page.waitForFunction(() => document.getElementById('vDlg').open);
@@ -152,9 +156,12 @@ try {
     const fresh = (Date.parse(TODAY) - Date.parse(latest.date)) / 864e5 <= 7;
     if (st.shown !== fresh) fail(where, `block shown=${st.shown}, snapshot ${latest.date}`);
     if (fresh) {
+      const dcr = await page.evaluate(() => { const a = document.querySelector('#vtBody a.tt[href="/voices/#t=dcross-fixture-set"]'); const vh = a?.closest('.vt')?.querySelector('.vh');
+        return a ? { game: vh.querySelector('.sr')?.textContent, chip: vh.querySelector('[aria-hidden="true"]:not(.gi)')?.textContent, links: vh.querySelectorAll('a').length } : null; });
+      if (!dcr || dcr.game !== 'DIVINE CROSS' || dcr.chip !== 'DCROSS' || dcr.links) fail(where, `DCROSS row ${JSON.stringify(dcr)}`);
       const [, m, d] = latest.date.split('-').map(Number);
       if (st.asof !== `${m}/${d} 時点・AI要約`) fail(where, `as-of "${st.asof}"`);
-      if (!st.rows.length || st.rows.length > 5 || st.rows.some((h) => !latest.topics.some((t) => h === `/voices/#t=${t.id}`))) fail(where, `rows ${JSON.stringify(st.rows)}`);
+      if (!st.rows.length || st.rows.length > 6 || st.rows.some((h) => !latest.topics.some((t) => h === `/voices/#t=${t.id}`))) fail(where, `rows ${JSON.stringify(st.rows)}`);
       await page.locator('#vtr').screenshot({ path: path.join(OUT, `${vp}-d1-home-voices.png`) });
     }
     await page.close();

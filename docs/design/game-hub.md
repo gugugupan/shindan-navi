@@ -40,7 +40,7 @@ template, the game in the path, and switching to another game only loads that ga
 | `games` table | D1, migrations 0001 / 0005 / 0006 | `code`, `slug`, `bit`, `sort_order` | `imports.game_code` FK |
 | `GAMES` (palette), `LP_GAMES` | `src/events.html` | code + `c` / `cd`, `bit`; code → slug, short | chips, dots, landing links |
 | `EV_GAMES`, `SHORT` | `src/home.html` | code + chip, `c` / `cd`, `bit`; label → chip | columns, 表示中 line |
-| `GAMES` (16 rows) | `src/voices.html`; build.py and `api/scripts/lib/voices.mjs` regex-parse it | code + `short`, `c` / `cd` | voices pages, home block, voices importer |
+| `GAMES` (one row per voices game) | `src/voices.html`; build.py and `api/scripts/lib/voices.mjs` regex-parse it | code + `short`, `c` / `cd` | voices pages, home block, voices importer |
 | `GAMES` | `scripts/events_dev_server.py` | code, name, slug | dev mock API |
 | `gameCode` enum | `contracts/event.schema.json`, `run.schema.json` | code | collectors, importer |
 
@@ -52,7 +52,7 @@ use the label ホロライブ everywhere, so M0 changes no visible text. One spe
 表示中 line said フュージョンワールド for DBFW while its chips said DBFW; owner 2026-11-25: フュージョンワールド everywhere (registry `chip`, M1).
 The release-only label その他 (only in `items-archive.json`) has no row.
 
-The 16 voices codes are exactly the 10 main titles + the 6 other event games (CONAN, BS, VG, SVE, HOCG, LLOCG). That
+The voices codes were exactly the 10 main titles + the 6 other event games (CONAN, BS, VG, SVE, HOCG, LLOCG) when this was written (since 2026-12-02 they are the 28 `sources.voices` rows of `data/games.json`; the hubs are still those 16). That
 set is the natural hub set (see Q2).
 
 ## 3. Game registry

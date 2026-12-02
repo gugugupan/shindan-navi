@@ -26,7 +26,7 @@ events importer (`GAME_CODES`, `GAME_BITS`) and the voices importer (valid topic
 | `chip` | Tight label: `/` (イベント heading, 表示中 line), `/voices/` chips and the hub's game switcher (ワンピ, コナン, フュージョンワールド). |
 | `title_alt`, `aliases` | Title page: second name in `<title>`, extra search names. |
 | `icon` | `public/gi/` file or a one-character monogram (CLAUDE.md › Game icons); null = first character of the label. |
-| `colour` | `{slot, light, dark}`: CLAUDE.md › Event game palette (slots 1-14) and `contracts/voices.md` › Game codes (15 DM, 16 YGO); null = the release calendar's computed hue. |
+| `colour` | `{slot, light, dark}`: CLAUDE.md › Event game palette (slots 1-14) and `contracts/voices.md` › Game codes (15 DM, 16 YGO, 17-28 the twelve titles added 2026-12-02); null = the release calendar's computed hue. |
 | `official_url` | 公式 link of the title's releases; must have a host (build.py refuses one without). |
 | `sources.releases` | items.json `game` labels of the title (normally `[label]`); the build shows, groups and links every one of them as `label`. |
 | `sources.events` | `{bit, sort}` = D1 `games.bit` / `games.sort_order`; null = no events collected. |
