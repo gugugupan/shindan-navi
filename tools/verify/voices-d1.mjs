@@ -52,6 +52,7 @@ const fails = [];
 const fail = (where, msg) => fails.push(`${where}: ${msg}`);
 if (JSON.stringify(want.snapshots) !== JSON.stringify(files.map((s) => ({ date: s.date, window: s.window, topics: s.topics })))) fail('api', '/api/v1/voices differs from the imported snapshots');
 
+const DCROSS = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/games.json'), 'utf8')).find((g) => g.code === 'DCROSS');
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, mobile: { width: 390, height: 844, isMobile: true, hasTouch: true } };
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
 try {
@@ -82,8 +83,9 @@ try {
     if (ids.length !== files.reduce((n, s) => n + s.topics.length, 0)) fail(where, `${ids.length} cards in the list`);
     if (await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) > 1) fail(where, 'scrolls horizontally');
     // DCROSS (no hub): its card names the game as plain text, with the registry chip colour
-    const dc = await page.locator('#list article.tc[data-topic="dcross-fixture-set"]').evaluate((el) => ({ tag: el.querySelector('.tag')?.textContent.trim(), links: el.querySelectorAll('.tag a, a.gl').length, colour: el.style.getPropertyValue('--gl') || getComputedStyle(el).getPropertyValue('--gl') })).catch(() => null);
+    const dc = await page.locator('#list article.tc[data-topic="dcross-fixture-set"]').evaluate((el) => ({ tag: el.querySelector('.tag')?.textContent.trim(), links: el.querySelectorAll('.tag a, a.gl').length, light: el.style.getPropertyValue('--gl'), dark: el.style.getPropertyValue('--gd') })).catch(() => null);
     if (!dc || !dc.tag.includes('DIVINE CROSS') || dc.links) fail(where, `DCROSS card ${JSON.stringify(dc)}`);
+    if (dc && (dc.light !== DCROSS.colour.light || dc.dark !== DCROSS.colour.dark)) fail(where, `DCROSS card colours ${dc.light} / ${dc.dark}, registry ${DCROSS.colour.light} / ${DCROSS.colour.dark}`);
     if (!(await page.locator('#games button[data-v="DCROSS"]').count())) fail(where, 'no DCROSS game filter chip');
     await shot(page, 'voices-list');
     await page.locator('#list a.vsl').first().click();
@@ -151,7 +153,7 @@ try {
     await page.reload({ waitUntil: 'networkidle' });
     if (JSON.stringify(api) !== JSON.stringify(['/api/v1/voices/latest'])) fail(where, `API requests ${JSON.stringify(api)}`);
     const latest = files.at(-1);
-    const st = await page.evaluate(() => ({ shown: !document.getElementById('vtr').hidden, asof: document.getElementById('vtAsOf').textContent,
+    const st = await page.evaluate(() => ({ max: document.querySelector('#wkPanel .rel0') && document.querySelector('#wkPanel .evb') ? 6 : 5, shown: !document.getElementById('vtr').hidden, asof: document.getElementById('vtAsOf').textContent,
       rows: [...document.querySelectorAll('#vtBody .vt a.tt')].map((a) => a.getAttribute('href')) }));
     const fresh = (Date.parse(TODAY) - Date.parse(latest.date)) / 864e5 <= 7;
     if (st.shown !== fresh) fail(where, `block shown=${st.shown}, snapshot ${latest.date}`);
@@ -161,7 +163,7 @@ try {
       if (!dcr || dcr.game !== 'DIVINE CROSS' || dcr.chip !== 'DCROSS' || dcr.links) fail(where, `DCROSS row ${JSON.stringify(dcr)}`);
       const [, m, d] = latest.date.split('-').map(Number);
       if (st.asof !== `${m}/${d} 時点・AI要約`) fail(where, `as-of "${st.asof}"`);
-      if (!st.rows.length || st.rows.length > 6 || st.rows.some((h) => !latest.topics.some((t) => h === `/voices/#t=${t.id}`))) fail(where, `rows ${JSON.stringify(st.rows)}`);
+      if (!st.rows.length || st.rows.length > st.max || st.rows.some((h) => !latest.topics.some((t) => h === `/voices/#t=${t.id}`))) fail(where, `rows ${JSON.stringify(st.rows)}`);
       await page.locator('#vtr').screenshot({ path: path.join(OUT, `${vp}-d1-home-voices.png`) });
     }
     await page.close();

@@ -90,8 +90,8 @@ steps.
 }
 ```
 
-Release-only titles (リセ, DIVINE CROSS, Flesh and Blood …) also get a row (code like `LYCEE`, `DCROSS`, `FAB`,
-`slug: null`, `hub: false`, `colour: null`), so `OFFICIAL` and `GAME_ICON` fold in and no list stays on the side.
+Release-only titles (ホロビート, パルワールド, ロルカナ …) also get a row (code like `HOLOBEAT`, `PALWORLD`, `LORCANA`,
+`slug: null`, `hub: false`, `colour: null` until they get voices), so `OFFICIAL` and `GAME_ICON` fold in and no list stays on the side.
 These codes are internal (not in any URL) until a title gets a hub.
 
 ### Rules (checked by build.py and a Worker test)

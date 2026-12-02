@@ -72,15 +72,17 @@ release-only titles added 2026-12-02; 28 codes in all):
 | 25 | `ACG` (アニマルカードゲーム) | `#6d1e92` | `#d085fc` |
 | 26 | `VOBACA` (バボカ!!) | `#9146b8` | `#aa5fd3` |
 | 27 | `LYCEE` (リセ) | `#8d783f` | `#c5af75` |
-| 28 | `RUSH` (遊戯王ラッシュデュエル) | `#624c4a` | `#9e8583` |
+| 28 | `RUSH` (遊戯王ラッシュデュエル) | `#6b4841` | `#9d858a` |
 
 15 and 16 were picked (2026-11-20) the palette's way: greedily maximising the worst OKLab ΔE×100 against slots 1-14 in
 both themes (normal ≥10.0, simulated protan / deutan ≥5.4), ≥3:1 on white (light) and on `#181b27` (dark).
 17-28 were picked (2026-12-02) the same greedy way, one slot at a time against every earlier slot (1-16 and the new ones before it), in both
 themes, over OKLCH hue / chroma / lightness candidates (score = min of normal, 1.8 × protan, 1.8 × deutan). That many colours cannot
-keep the 10.0 / 5.4 of the first slots, and the legacy pairs already sit at 9.2 / 4.6, so the check is per new slot, not a blanket
-minimum: each of 17-28 is ≥3:1 on white (light) and on `#181b27` (dark) (lowest 3.25 light, 4.32 dark), and its worst ΔE×100 against the
-earlier slots is ≥6.4 normal and ≥3.6 protan / deutan in both themes (slot 28 is the floor; 17-20 are ≥8.1 / ≥4.4). Colour is never the only cue: every chip and
+keep the 10.0 / 5.4 of the first slots, and the legacy pairs already sit at 9.2 / 4.6, so the floor is lower and applies to every pair of
+voices games, not only to new ones: ΔE×100 ≥6.4 normal and ≥3.6 protan / deutan in both themes, and ≥3:1 on white (light) and on `#181b27`
+(dark) for every colour except PTCG's light gold (2.74:1). `api/tests/palette.test.ts` computes all of this from `data/games.json` (unrounded)
+and names the pair that falls short; its exception lists may only shrink and are empty for ΔE. Real minima of slots 17-28 against all earlier
+slots: 6.75 normal (VOBACA), 3.92 protan (ACG), 3.66 deutan (LYCEE); 17-20 are ≥8.13 / ≥4.73 / ≥4.37; lowest contrast 3.25 light (HP), 4.32 dark (VOBACA). Colour is never the only cue: every chip and
 card carries the name.
 The list is the rows with `sources.voices` of the game registry (`data/games.json`, `contracts/games.md`; the events
 games in `/events/` order, then the others); the importer refuses other codes, build.py embeds the codes, names, chips
