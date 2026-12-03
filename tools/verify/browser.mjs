@@ -15,6 +15,10 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const VIEWPORT_SEL = arg('--viewport', 'all');
 if (!['all', 'desktop', 'mobile'].includes(VIEWPORT_SEL)) { console.error(`unknown --viewport "${VIEWPORT_SEL}"; valid values: desktop, mobile, all`); process.exit(2); }
 const RUN = vp => VIEWPORT_SEL === 'all' || VIEWPORT_SEL === vp;
+// --only personal: the setup and the マイカレンダー checks alone (LOGIN builds; a partial run, never the gate)
+const ONLY = arg('--only', null), ONLY_SECTIONS = ['personal'];
+if (ONLY !== null && !ONLY_SECTIONS.includes(ONLY)) { console.error(`unknown --only "${ONLY}"; valid values: ${ONLY_SECTIONS.join(', ')}`); process.exit(2); }
+const scope = () => `viewports: ${VIEWPORT_SEL === 'all' ? 'all (desktop + mobile)' : VIEWPORT_SEL + ' ONLY, not a full run'}${ONLY ? `; --only ${ONLY}: PARTIAL run, not the gate` : ''}`;
 const TODAY = arg('--today', new Date().toISOString().slice(0, 10));
 // /api/v1/voices as the Worker answers it after importing the made-up gate snapshots (tools/verify/voices-fixtures.mjs,
 // last one on --today); the server below serves it, so /voices/ and the home block work without the Worker (voices-d1.mjs runs the real one)
@@ -61,6 +65,14 @@ fs.mkdirSync(OUT, { recursive: true });
 
 const fails = [];
 const fail = (where, msg) => fails.push(`${where}: ${msg}`);
+// a hung wait must not hold the run: after 15 minutes it ends as a failure
+const RUN_CAP_MIN = 15;
+setTimeout(() => {
+  for (const f of fails) console.log('FAIL', f);
+  console.log('FAIL', `run cap: not finished after ${RUN_CAP_MIN} minutes (a wait hung; the last "checked" line above is before it)`);
+  console.log('RESULT', 'FAIL', `(${fails.length + 1} fail) ${scope()}`);
+  process.exit(1);
+}, RUN_CAP_MIN * 60e3).unref();
 // /feedback/ is built only with FEEDBACK_ENABLED=1; Turnstile and the API are stubbed.
 const HAS_FEEDBACK = fs.existsSync(path.join(DIST, 'feedback/index.html'));
 // BUILD_EVENTS=0 builds have no /events/ and no tool tabs
@@ -203,6 +215,7 @@ browser.newContext = async (o = {}) => {
   return ctx;
 };
 
+if (!ONLY) {
 for (const [vp, opt] of VPS) {
   const ctx = await browser.newContext({ viewport: { width: opt.width, height: opt.height }, isMobile: !!opt.isMobile,
     hasTouch: !!opt.hasTouch, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -2497,6 +2510,8 @@ if (HAS_EVENTS) {
   }
 }
 
+}
+
 // マイカレンダー (LOGIN_ENABLED builds): a logged-in account's personal_calendar on / (src/corner.html window.snPersonal,
 // src/home.html). /api/v1/me, /me/prefs, logout and DELETE /me are stubbed per page. The personal view appears only once
 // /me and the prefs answered, and goes on logout, account deletion and a late answer of the previous account; the
@@ -2504,7 +2519,9 @@ if (HAS_EVENTS) {
 // event requests use the account's location and liked games with events (none without a location or such a game);
 // いま話題 keeps to the liked games; nothing personal reaches localStorage, page URLs or analytics. A double click / tap
 // or a held Enter never deletes it.
-if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').includes('id="userBox"')) {
+const HAS_LOGIN = fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').includes('id="userBox"');
+if (ONLY === 'personal' && !HAS_LOGIN) console.log('  マイカレンダー skipped: not a LOGIN_ENABLED build (nothing checked)');
+if (HAS_LOGIN) {
   const REG = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/games.json'), 'utf8'));
   const CHIP = Object.fromEntries(REG.map(g => [g.code, g.chip]));
   const NAME = Object.fromEntries(REG.map(g => [g.code, g.label]));
@@ -3114,5 +3131,5 @@ if (fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DI
 await browser.close();
 server.close();
 for (const f of fails) console.log('FAIL', f);
-console.log('RESULT', fails.length ? 'FAIL' : 'PASS', `(${fails.length} fail) viewports: ${VIEWPORT_SEL === 'all' ? 'all (desktop + mobile)' : VIEWPORT_SEL + ' ONLY, not a full run'} screenshots: ${OUT}`);
+console.log('RESULT', fails.length ? 'FAIL' : 'PASS', `(${fails.length} fail) ${scope()} screenshots: ${OUT}`);
 process.exit(fails.length ? 1 : 0);
