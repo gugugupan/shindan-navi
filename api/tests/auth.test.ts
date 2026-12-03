@@ -260,7 +260,7 @@ describe('/me and sessions', () => {
   it('401 without a session; the user summary with one', async () => {
     const anon = await call('/api/v1/me');
     expect([anon.status, await anon.json()]).toEqual([401, { error: 'unauthenticated' }]);
-    expect(setCookie(anon, '__Host-sn_user')).toMatch(/^__Host-sn_user=; Max-Age=0;/);
+    expect(anon.headers.getSetCookie()).toEqual([]);
     const cookies = await loggedIn();
     queries = 0;
     const res = await call('/api/v1/me', { cookies });
@@ -280,7 +280,11 @@ describe('/me and sessions', () => {
     }
     expect(queries).toBe(0);
     raw.db.prepare('UPDATE sessions SET expires_at = ?').run(Math.floor(Date.now() / 1000) - 1);
-    expect((await call('/api/v1/me', { cookies })).status).toBe(401);
+    const expired = await call('/api/v1/me', { cookies });
+    expect(expired.status).toBe(401);
+    // a late 401 of an old session must not clear the cookies of a login made since
+    expect(expired.headers.getSetCookie()).toEqual([]);
+    expect((await call('/api/v1/me/prefs', { cookies })).headers.getSetCookie()).toEqual([]);
   });
   it('logout deletes the session and clears both cookies', async () => {
     const cookies = await loggedIn();

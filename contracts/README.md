@@ -201,7 +201,7 @@ GET  /api/v1/auth/google/callback              Google's redirect target. Success
                                                 the return path (or "/") without session cookies
 POST /api/v1/auth/logout                       → 204; deletes the session, clears both cookies
 GET  /api/v1/me                                → 200 { "user": { "id", "display_name", "avatar_url", "plan" } }
-                                                | 401 { "error": "unauthenticated" } (also clears both cookies)
+                                                | 401 { "error": "unauthenticated" } (clears no cookie)
 GET  /api/v1/me/prefs                          → 200 Prefs
 PUT  /api/v1/me/prefs                          partial: { "stars"?: { "add"?: [id], "remove"?: [id] },
                                                 "event_filters"?: object|null, "ask_calendar"?: value|null,

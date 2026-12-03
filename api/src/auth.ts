@@ -453,7 +453,9 @@ export async function handleAccount(request: Request, env: AuthEnv, url: URL, ip
   try {
     return await handler(request, env, cfg, url, ip);
   } catch (e) {
-    if (e instanceof HttpError) return json({ error: e.message }, e.status, e.status === 401 ? CLEAR_SESSION : [], e.headers);
+    // A 401 clears no cookies: it may answer a request sent before a newer login, whose cookies it would wipe. The page
+    // drops the login mark itself when the 401 belongs to its current state; logout and deletion clear both.
+    if (e instanceof HttpError) return json({ error: e.message }, e.status, [], e.headers);
     if (e instanceof PrefsError) return json({ error: e.message }, 400);
     console.error(e);
     return json({ error: 'internal error' }, 500);
