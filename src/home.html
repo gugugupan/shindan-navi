@@ -19,8 +19,8 @@
   マイカレンダー (LOGIN builds): a logged-in account's personal_calendar (src/corner.html window.snPersonal, in memory
   only, shown once /me and the prefs answered) replaces the saved titles and location everywhere on this page; the
   pill is marked マイカレンダー and #hsDlg edits the account (titles and location as one draft, one PUT; also for an
-  account without one yet, pre-filled from what is shown; while the account's prefs load or failed, only a wait /
-  retry line). It never writes the local filters, sends no GA event and puts nothing of it in a page URL. Logged
+  account without one yet, pre-filled from what is shown; while the account or its setting loads or failed, only a
+  wait / retry line). It never writes the local filters, sends no GA event and puts nothing of it in a page URL. Logged
   out, #hsDlg links the login.
 -->
 <title>今日発売のTCG・トレカ新弾とイベント｜トレカカレンダー</title>
@@ -680,9 +680,11 @@ async function saveAcct(reset){
   }catch(e){
     saving=false; delArm=false;
     if(e&&e.changed){ closeSet(); status('アカウントが切り替わったため、保存しませんでした'); return; }
-    const t = e&&e.busy ? '混み合っています。1 分ほどおいて、もう一度保存してください。' : '保存できませんでした。通信状況を確認して、もう一度保存してください。';
+    // 5xx / network, or the account state moved meanwhile: it may have been written; the account is read again
+    const maybe = e&&(e.unknown||e.stale), MAYBE='保存できたか確認できませんでした。表示中の内容がアカウントの設定です。';
+    const t = e&&e.busy ? '混み合っています。1 分ほどおいて、もう一度保存してください。' : maybe ? MAYBE : '保存できませんでした。通信状況を確認して、もう一度保存してください。';
     // the pressed button was disabled while saving: focus goes back to it with the message
-    if(mine()){ $('hsMsg').textContent=t; renderSetDlg(); $(reset?'hsReset':'hsOk').focus(); } else { if($('hsDlg').open) renderSetDlg(); status('保存できませんでした'); }
+    if(mine()){ $('hsMsg').textContent=t; renderSetDlg(); $(reset?'hsReset':'hsOk').focus(); } else { if($('hsDlg').open) renderSetDlg(); status(maybe ? MAYBE : '保存できませんでした'); }
   }
 }
 
@@ -916,8 +918,8 @@ document.addEventListener('sn:prefs',()=>{
 function personal(){
   PC = pState()==='set' ? PS.get() : null;
   // the draft belongs to the account and mode it was opened for: another account or mode drops it first; a pending
-  // dialog turns into the account's editor once the setting is known
-  if($('hsDlg').open && (dlgUser!==userId() || (dlgMode!=='pending' && dlgMode!==mode()))) closeSet();
+  // dialog (nothing to edit) stays and turns into the editor of whichever account is known next
+  if($('hsDlg').open && dlgMode!=='pending' && (dlgUser!==userId() || dlgMode!==mode())) closeSet();
   renderAll(); loadEvents();
   if($('hsDlg').open){ if(dlgMode==='pending'||(!edited&&!saving)) initDraft(); renderSetDlg(); }
 }

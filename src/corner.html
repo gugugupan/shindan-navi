@@ -101,36 +101,122 @@
     const img=e.target; if(!(img instanceof HTMLImageElement)||!img.dataset.ini) return;
     const s=document.createElement('span'); s.className=img.className+' ini'; s.textContent=img.dataset.ini; img.replaceWith(s);
   },true);
-  function show(u){
-    loginBtn.hidden=!!u; userBtn.hidden=!u;
-    $('setBox').hidden=u!==null; if(u!==null&&$('setBtn').getAttribute('aria-expanded')==='true') closeMenus();
-    if(u===undefined){ userBtn.hidden=false; loginBtn.hidden=true; userBtn.innerHTML='<span class="av ini"></span>'; return; }
-    if(!u){ closeMenus(); if(dlg.open) dlg.close(); return; }
+  // ---- account state. who: the settled identity ({k:'wait'|'user'|'out'|'off'|'error', u}); only settle() and
+  // restart() write it, and show(who) is the only writer of the header controls. ask: the latest identity question; a
+  // /me answer is applied only while it is still the latest (logout, deletion and prefs 401/404 move it too). gen: the
+  // account state the personal prefs belong to; it moves whenever who changes, and every answer of an older gen is
+  // dropped. offSticky: a 404 (login off here) stays 'off' for this page, bfcache included, until the mark comes back.
+  let ask=0, gen=0, who={k:'wait'}, slot={k:'empty'}, offSticky=false, holdUntil=0, lastWrite=0, meP=Promise.resolve(), visAt=-1e9;
+  const err=k=>Object.assign(new Error(k),{[k]:true});
+  const uid=u=>u?String(u.id):String(u);
+  function show(w){
+    const u=w.u, on=w.k==='wait'||w.k==='out'||!!u;
+    box.hidden=!on; loginBtn.hidden=w.k!=='out'; userBtn.hidden=!(w.k==='wait'||u);
+    $('setBox').hidden=on&&w.k!=='out';
+    if($('setBox').hidden&&$('setBtn').getAttribute('aria-expanded')==='true') closeMenus();
+    if(!u){ closeMenus(); if(dlg.open) dlg.close(); }
+    if(w.k==='wait'){ userBtn.innerHTML='<span class="av ini"></span>'; userBtn.setAttribute('aria-label','アカウント'); return; }
+    if(!u) return;
     userBtn.innerHTML=face(u,'av'); userBtn.setAttribute('aria-label',`アカウント: ${u.display_name||''}`);
     $('userName').innerHTML=`${face(u,'av sm')}<span>${esc(u.display_name||'')}</span>`;
     $('acctWho').innerHTML=`${face(u,'av')}<span><b>${esc(u.display_name||'')}</b><small>Google アカウントでログイン中</small></span>`;
   }
-  // /me again (tab shown again, a 409): another account or none now replaces the state; the same one changes nothing
-  let verifyAt=-1e9;
-  async function verify(force){
-    if(!force&&performance.now()-verifyAt<10e3) return;
-    verifyAt=performance.now();
-    if(!hasMark()){ if(window.snUser) setUser(null); return; }
-    try{
-      const r=await fetch(API+'/me',{credentials:'same-origin',headers:{accept:'application/json'}});
-      if(r.status===401){ clearMark(); setUser(null); return; }
-      if(!r.ok) return;
-      const u=(await r.json()).user, cur=window.snUser;
-      if(!cur||String(cur.id)!==String(u.id)) setUser(u);
-    }catch(e){}
+  // fromMe: the answer of the latest /me; anything else (logout, deletion, prefs 401/404) also drops a /me still on its way
+  function settle(k,u,fromMe){
+    if(!fromMe) ask++;
+    if(k==='off') offSticky=true;
+    // a failed check keeps the account already known (its avatar, its synced favourites), else none
+    u = k==='user' ? u : k==='error' ? window.snUser||null : null;
+    if(who.k===k&&uid(who.u)===uid(u)){ if(k==='user'){ who={k,u}; show(who); } return; }
+    who={k,u}; gen++; slot={k:'empty'}; if(running&&running.kind==='read') running=null;
+    const prev=window.snUser, changed=uid(prev)!==uid(u);
+    window.snUser=u;
+    if(changed) sync.user(u);
+    show(who);
+    if(changed) document.dispatchEvent(new CustomEvent('sn:user',{detail:{user:u}}));
+    emit(); ensure(); pump();
   }
-  function setUser(u){
-    // sync (and with it the personal view) goes first: no render of the next state may still see the previous account's
-    window.snUser=u; sync.user(u); show(u);
-    if(u!==undefined) document.dispatchEvent(new CustomEvent('sn:user',{detail:{user:u}}));
+  // resolves once this question's answer arrived and no later one is pending
+  function askMe(force){
+    if(!force){ if(performance.now()-visAt<10e3) return meP; visAt=performance.now(); }
+    if(!hasMark()){ settle(offSticky?'off':'out',null); return meP; }
+    offSticky=false;
+    const id=++ask, p=(async()=>{
+      let k='error', u=null;
+      try{
+        const r=await fetch(API+'/me',{credentials:'same-origin',headers:{accept:'application/json'}});
+        if(r.ok){ u=(await r.json()).user; if(u&&u.id!=null) k='user'; }
+        else if(r.status===401||r.status===404) k=r.status===401?'out':'off';
+      }catch(e){}
+      if(id!==ask) return;
+      if(k==='out'||k==='off') clearMark();
+      settle(k,u,true);
+    })();
+    meP=p;
+    return (async()=>{ for(let q=p;;){ await q; if(meP===q) return; q=meP; } })();
+  }
+  // a new start for this page (bfcache restore, retry): nothing of the previous state shows until /me answers
+  function restart(){
+    if(!hasMark()){ settle(offSticky?'off':'out',null); return; }
+    ask++; gen++; who={k:'wait'}; slot={k:'empty'}; if(running&&running.kind==='read') running=null;
+    show(who); emit(); pump(); askMe(true);
   }
   const send=(method,path,body,keepalive,extra)=>fetch(API+path,{method,credentials:'same-origin',keepalive:!!keepalive,
     headers:{'content-type':'application/json',accept:'application/json',...(extra||{})},body:body===undefined?undefined:JSON.stringify(body)});
+
+  // ---- マイカレンダー (personal_calendar): never in localStorage (shared devices); slot = the setting read for `gen`
+  // ({k:'empty'|'error'} or {k:'ok', pc: {location, games} | null}). Reads and saves go through one queue, one request
+  // at a time, so a read never overlaps a save and a save's answer is the value after it. A read waits for a save still
+  // on its way from an older gen (it may still commit); an older gen's read is dropped at once. Both name the account
+  // (x-sn-user): the server answers 409 when the session is another account's now.
+  let queue=[], running=null, readAt=0, shown='wait'+null;
+  const state=()=>who.k!=='user'?who.k:slot.k==='empty'?'wait':slot.k==='error'?'error':slot.pc?'set':'none';
+  const get=()=>state()==='set'?{location:slot.pc.location, games:slot.pc.games.slice()}:null;
+  function emit(){ const k=state()+JSON.stringify(get()); if(k===shown) return; shown=k; document.dispatchEvent(new CustomEvent('sn:personal')); }
+  function normPC(v){
+    if(!v||typeof v!=='object'||Array.isArray(v)) return null;
+    return {location:typeof v.location==='string'?v.location:null, games:Array.isArray(v.games)?v.games.filter(c=>typeof c==='string'):[]};
+  }
+  function enqueue(op){
+    if(op.kind==='read'&&queue.some(o=>o.kind==='read'&&o.gen===op.gen)) return;
+    queue.push(op); pump();
+  }
+  const read=()=>{ if(who.k==='user') enqueue({kind:'read',gen,id:uid(who.u)}); };
+  function ensure(){ if(who.k==='user'&&slot.k==='empty') read(); }
+  function pump(){
+    while(!running&&queue.length){
+      const op=queue.shift();
+      if(op.gen!==gen){ if(op.kind==='put') op.reject(err('changed')); continue; }
+      running=op; run(op);
+    }
+  }
+  async function run(op){
+    let r=null, j=null;
+    try{
+      if(op.kind==='read'){ readAt=Date.now(); r=await fetch(API+'/me/prefs',{credentials:'same-origin',headers:{accept:'application/json','x-sn-user':op.id}}); }
+      else { lastWrite=Date.now(); r=await send('PUT','/me/prefs',{personal_calendar:op.v},false,{'x-sn-user':op.id}); }
+      if(r.ok) j=await r.json();
+    }catch(e){ r=null; j=null; }
+    if(running===op) running=null;
+    done(op,r,j);
+    pump();
+  }
+  function done(op,r,j){
+    if(op.gen!==gen){ if(op.kind==='put') op.reject(err('stale')); return; }
+    const st=r?r.status:0;
+    if(j){ slot={k:'ok', pc:normPC(j.prefs&&j.prefs.personal_calendar)}; emit(); if(op.kind==='put') op.resolve(get()); return; }
+    if(st===401||st===404){ clearMark(); settle(st===401?'out':'off',null); if(op.kind==='put') op.reject(err('changed')); return; }
+    if(st===409){
+      // the session is another account's: ask who it is (the same one again: the read failed)
+      askMe(true).then(()=>{ if(op.gen===gen&&slot.k==='empty'){ slot={k:'error'}; emit(); } });
+      if(op.kind==='put') op.reject(err('changed'));
+      return;
+    }
+    if(op.kind==='read'){ if(slot.k==='empty'){ slot={k:'error'}; emit(); } return; }
+    if(st===429){ holdUntil=Date.now()+60e3; op.reject(err('busy')); return; }
+    // 5xx / network: maybe written; what the account holds is read again
+    read(); op.reject(err('unknown'));
+  }
 
   // ---- synced preferences. localStorage stays the source the pages read (and the whole story when logged out);
   // logged in it is a cache of the account. tcg.sync.base is the last server state this browser saw, so local
@@ -174,45 +260,22 @@
       document.dispatchEvent(new CustomEvent('sn:prefs'));
       if(Object.keys(d).length) schedule(0);
     }
-    let me=null, ready=false, busy=false, timer=0, lastWrite=0, lastRead=0, holdUntil=0;
-    // マイカレンダー (personal_calendar): never in localStorage (shared devices). pc = {location, games} | null (no
-    // setting) for the account `me` once its prefs answered, undefined before (pcFail: that load failed). pcSeq
-    // changes with the account and at the start and end of every save, so an answer of a previous account, or a read
-    // that started before a save finished, never lands.
-    let pc, pcSeq=0, pcFail=false, off=false;
-    const pcEvent=()=>document.dispatchEvent(new CustomEvent('sn:personal'));
-    function normPC(v){
-      if(!v||typeof v!=='object'||Array.isArray(v)) return null;
-      return {location:typeof v.location==='string'?v.location:null, games:Array.isArray(v.games)?v.games.filter(c=>typeof c==='string'):[]};
-    }
-    function takePC(j,u,seq){
-      if(me!==u||seq!==pcSeq) return;
-      const v=normPC(j&&j.prefs&&j.prefs.personal_calendar);
-      if(pc!==undefined&&JSON.stringify(v)===JSON.stringify(pc)) return;
-      pc=v; pcEvent();
-    }
-    // false: stop syncing (logged out / login off here); keep local data
-    function check(r){
-      if(r.status===401||r.status===404){ clearMark(); setUser(null); return false; }
+    let me=null, ready=false, busy=false, timer=0, lastRead=0;
+    // false: stop syncing (logged out / login off here: only when the request still belongs to the current gen); keep local data
+    function check(r,g){
+      if(r.status===401||r.status===404){ if(g===gen){ clearMark(); settle(r.status===401?'out':'off',null); } return false; }
       if(r.status===429) holdUntil=Date.now()+60e3;
       return r.ok;
-    }
-    async function start(u){
-      const id=String(u.id), prev=ls.get(K.user,null), base=ls.get(K.base,null);
-      try{ await load(u,id,prev,base); }catch(e){}
-      // no answer for this account (5xx, 429, network): the home page offers a retry instead of the local filters
-      if(me===u&&pc===undefined){ pcFail=true; pcEvent(); }
     }
     async function load(u,id,prev,base){
       if(prev!==id || !base){
         const switched=prev!=null && prev!==id;
-        const L0=local(), seq=pcSeq;
+        const L0=local(), g=gen;
         const r=switched ? await fetch(API+'/me/prefs',{credentials:'same-origin',headers:{accept:'application/json'}})
           : await send('POST','/me/prefs/merge',{stars:L0.stars, ...(L0.filters?{event_filters:L0.filters}:{}), ...(L0.askOff?{ask_calendar:'off'}:{})});
-        if(!check(r)||me!==u) return;
-        const j=await r.json(), S=fromServer(j);
+        if(!check(r,g)||me!==u) return;
+        const S=fromServer(await r.json());
         ls.set(K.user,id); ready=true; lastRead=Date.now();
-        takePC(j,u,seq);
         adopt(S, L0, switched);
       } else {
         ready=true; await refresh(true);
@@ -220,12 +283,11 @@
     }
     async function refresh(force){
       if(!ready||busy||(!force&&Date.now()-lastRead<30e3)) return;
-      busy=true; const u=me, seq=pcSeq;
+      busy=true; const u=me, g=gen;
       try{
         const r=await fetch(API+'/me/prefs',{credentials:'same-origin',headers:{accept:'application/json'}});
-        if(!check(r)||me!==u) return;
+        if(!check(r,g)||me!==u) return;
         const j=await r.json(); lastRead=Date.now();
-        takePC(j,u,seq);
         adopt(fromServer(j), ls.get(K.base,null)||fromServer(j));
       }catch(e){} finally{ busy=false; }
     }
@@ -244,79 +306,60 @@
       if(!Object.keys(d).length) return;
       if(keepalive){ try{ send('PUT','/me/prefs',d,true); }catch(e){} return; }
       if(Date.now()<holdUntil){ schedule(0); return; }
-      busy=true; lastWrite=Date.now(); const u=me, seq=pcSeq; let S=null;
+      busy=true; lastWrite=Date.now(); const u=me, g=gen; let S=null;
       try{
         const r=await send('PUT','/me/prefs',d);
-        if(check(r)&&me===u){ const j=await r.json(); takePC(j,u,seq); S=fromServer(j); }
+        if(check(r,g)&&me===u) S=fromServer(await r.json());
         else if(r.status===429) schedule(0);
       }catch(e){} finally{ busy=false; }
       // a failed write leaves the change in diff(base → local): the next load or visit sends it again
       if(S) adopt(S,L0);
     }
-    document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='hidden'){ if(timer) flush(true); }
-      else { verify(false); refresh(false); }
-    });
-    // back to this tab (or from the back/forward cache): the session may belong to another account by now
-    window.addEventListener('pageshow',e=>{ if(e.persisted) verify(true); });
-    window.addEventListener('pagehide',()=>{ if(timer) flush(true); });
     window.snPrefs={changed(){ schedule(1000); }};
-    // state(): 'wait' (account or its prefs not known yet), 'error' (the prefs did not load: retry()), 'out' (logged
-    // out), 'off' (login unavailable here), 'none' (logged in, no マイカレンダー), 'set'; get(): the setting while
-    // 'set'. save(v) PUTs it (null resets) for the account /me named (x-sn-user: the server answers 409 when the
-    // session is another account's now, then /me is checked again) and resolves with the saved value; it rejects
-    // (err.busy on 429, err.changed when the account changed) when nothing was saved. fresh() resolves with the setting
-    // only after /me names the same account again (another window may have logged out or switched accounts since),
-    // else null; the other pages apply it only through fresh().
-    window.snPersonal={
-      state(){ return off?'off':me===undefined?'wait':me===null?'out':pc===undefined?(pcFail?'error':'wait'):pc?'set':'none'; },
-      get(){ return pc?{location:pc.location, games:pc.games.slice()}:null; },
-      async fresh(){
-        const u=me;
-        if(!u||!pc||!hasMark()){ verify(true); return null; }
-        let r;
-        try{ r=await fetch(API+'/me',{credentials:'same-origin',headers:{accept:'application/json'}}); }catch(e){ return null; }
-        if(r.status===401||r.status===404){ clearMark(); setUser(null); return null; }
-        if(!r.ok) return null;
-        let v; try{ v=(await r.json()).user; }catch(e){ return null; }
-        if(me!==u) return null;
-        if(!v||String(v.id)!==String(u.id)){ setUser(v||null); return null; }
-        return this.get();
-      },
-      retry(){ if(me&&pc===undefined){ pcFail=false; ready=false; pcEvent(); start(me); } },
-      async save(v){
-        const u=me;
-        if(!u||pc===undefined) throw new Error('not ready');
-        if(Date.now()<holdUntil) throw Object.assign(new Error('busy'),{busy:true});
-        pcSeq++; lastWrite=Date.now();
-        let r;
-        try{ r=await send('PUT','/me/prefs',{personal_calendar:v},false,{'x-sn-user':String(u.id)}); }
-        finally{ pcSeq++; }
-        if(me===u&&r.status===409){ await verify(true); throw Object.assign(new Error('account changed'),{changed:true}); }
-        if(me!==u) throw Object.assign(new Error('account changed'),{changed:true});
-        if(!check(r)) throw Object.assign(new Error('HTTP '+r.status),{busy:r.status===429});
-        const j=await r.json();
-        if(me!==u) throw Object.assign(new Error('account changed'),{changed:true});
-        takePC(j,u,pcSeq);
-        return this.get();
-      }
-    };
     return {
-      // the account check failed (5xx, network, login off): no account here
-      off(){ off=true; pcEvent(); },
-      // a change of account (login, logout, 401, another account, deletion) first drops the personal view
+      // another account or none (login, logout, 401, deletion)
       user(u){
-        if(u===me) return;
-        const had=pc!==undefined||pcFail;
-        me=u; pc=undefined; pcFail=false; pcSeq++; ready=false; clearTimeout(timer); timer=0;
-        if(had) pcEvent();
-        if(u) start(u);
+        if(uid(u)===uid(me)||(!u&&!me)) return;
+        me=u||null; ready=false; clearTimeout(timer); timer=0;
+        if(me){ const id=String(me.id); load(me,id,ls.get(K.user,null),ls.get(K.base,null)).catch(()=>{}); }
       },
-      flush,
+      refresh, flush,
+      leave(){ if(timer) flush(true); },
       // the account is gone: the next login (a new account) merges this browser's data again
       forget(){ del(K.user); del(K.base); }
     };
   })();
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden'){ sync.leave(); return; }
+    const g=gen;
+    askMe(false).then(()=>{ if(g===gen&&Date.now()-readAt>=30e3) read(); });
+    sync.refresh(false);
+  });
+  // back from the back/forward cache: the session may belong to another account by now
+  window.addEventListener('pageshow',e=>{ if(e.persisted) restart(); });
+  window.addEventListener('pagehide',()=>sync.leave());
+  // state(): 'wait' (account or its setting not known yet), 'error' (/me or the setting failed: retry()), 'out' (logged
+  // out), 'off' (login unavailable here), 'none' (logged in, no マイカレンダー), 'set'; get(): the setting while 'set'.
+  // save(v) PUTs it (null resets) and resolves with the saved value; it rejects with err.busy (429) or err.changed
+  // (another account, or not sent) when nothing was saved, err.unknown / err.stale when it may have been (5xx, network;
+  // the account changed meanwhile): a read follows. fresh() resolves with the setting only after /me names the same
+  // account again (another window may have logged out or switched accounts since), else null; the other pages apply
+  // it only through fresh().
+  window.snPersonal={
+    state, get,
+    async fresh(){
+      if(state()!=='set'){ askMe(true); return null; }
+      const g=gen; await askMe(true);
+      return gen===g&&state()==='set' ? get() : null;
+    },
+    retry(){ if(state()==='error') restart(); },
+    save(v){
+      const st=state();
+      if(st!=='set'&&st!=='none') return Promise.reject(err('changed'));
+      if(Date.now()<holdUntil) return Promise.reject(err('busy'));
+      return new Promise((resolve,reject)=>enqueue({kind:'put',gen,id:uid(who.u),v,resolve,reject}));
+    }
+  };
 
   loginBtn.addEventListener('click',()=>{
     loginBtn.href=`${API}/auth/google/start?return=${encodeURIComponent(location.pathname+location.search)}`;
@@ -328,7 +371,7 @@
     try{
       const r=await send('POST','/auth/logout');
       if(!r.ok && r.status!==401) throw new Error(r.status);
-      clearMark(); setUser(null); track('logout');
+      clearMark(); settle('out',null); track('logout');
     }catch(e){ msg.textContent='ログアウトできませんでした。時間をおいてもう一度お試しください。'; if(!dlg.open) openDlg(); }
   }
   async function del(){
@@ -337,7 +380,7 @@
       const r=await send('DELETE','/me');
       if(r.status===429) throw new Error('busy');
       if(!r.ok && r.status!==401) throw new Error(r.status);
-      sync.forget(); clearMark(); setUser(null); track('delete_account');
+      sync.forget(); clearMark(); settle('out',null); track('delete_account');
     }catch(e){ msg.textContent=e.message==='busy'?'混み合っています。1 分ほどおいてもう一度お試しください。':'アカウントを削除できませんでした。時間をおいてもう一度お試しください。'; }
   }
   function openDlg(){
@@ -356,14 +399,6 @@
   dlg.addEventListener('click',e=>{ if(e.target===dlg) dlg.close(); });
   dlg.addEventListener('close',()=>{ msg.textContent=''; });
 
-  if(!hasMark()){ setUser(null); return; }
-  setUser(undefined);
-  fetch(API+'/me',{credentials:'same-origin',headers:{accept:'application/json'}}).then(async r=>{
-    if(r.ok){ const j=await r.json(); setUser(j.user); return; }
-    if(r.status===401){ clearMark(); setUser(null); return; }
-    // 404: login is off on this host; 5xx: keep the session, try again on the next page
-    if(r.status===404) clearMark();
-    box.hidden=true; $('setBox').hidden=false; window.snUser=null; sync.off();
-  }).catch(()=>{ box.hidden=true; $('setBox').hidden=false; window.snUser=null; sync.off(); });
+  if(hasMark()){ show(who); askMe(true); } else settle('out',null);
 })();
 </script>
