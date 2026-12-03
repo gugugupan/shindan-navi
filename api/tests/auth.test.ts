@@ -427,6 +427,20 @@ describe('prefs', () => {
     expect((await send('/api/v1/me/prefs', 'PUT', { ask_calendar: 'off' }, b)).status).toBe(200);
     expect((await (await call('/api/v1/me/prefs', { cookies: a })).json()).prefs).toEqual({});
   });
+  it('GET with x-sn-user answers only for that account (409 for another); without the header as before', async () => {
+    const a = await loggedIn({ sub: 'user-a' });
+    const b = await loggedIn({ sub: 'user-b' });
+    await sendAs('/api/v1/me/prefs', 'PUT', { personal_calendar: { location: 'JP-13', games: ['OPCG'] } }, b);
+    const get = (cookies: string, extra: Record<string, string> = {}) => call('/api/v1/me/prefs', { cookies, headers: extra });
+    const mine = await get(b, { 'x-sn-user': await userId(b) });
+    expect(mine.status).toBe(200);
+    expect((await mine.json()).prefs.personal_calendar).toEqual({ location: 'JP-13', games: ['OPCG'] });
+    const other = await get(b, { 'x-sn-user': await userId(a) });
+    expect(other.status).toBe(409);
+    expect(await other.json()).toEqual({ error: 'account changed' });
+    expect((await get(b)).status).toBe(200);
+    expect((await get(b, { 'x-sn-user': '' })).status).toBe(409);
+  });
   it('personal_calendar belongs to one user', async () => {
     const a = await loggedIn({ sub: 'user-a' });
     const b = await loggedIn({ sub: 'user-b' });

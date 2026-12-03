@@ -429,7 +429,13 @@ const ACCOUNT_ROUTES: Record<string, Partial<Record<string, Handler>>> = {
     DELETE: (r, e, c) => deleteAccount(r, e, c),
   },
   '/api/v1/me/prefs': {
-    GET: async (r, e, c) => json(prefsBody(await readPrefRows(e.DB, (await requireUser(r, e, c, e.AUTH_READ_LIMIT)).user.id))),
+    GET: async (r, e, c) => {
+      const { user } = await requireUser(r, e, c, e.AUTH_READ_LIMIT);
+      // the home page reads its マイカレンダー for the account /me named: another account's session gets 409, not its prefs
+      const want = r.headers.get('x-sn-user');
+      if (want !== null && want !== user.id) throw new HttpError(409, 'account changed');
+      return json(prefsBody(await readPrefRows(e.DB, user.id)));
+    },
     PUT: (r, e, c) => changePrefs(r, e, c, 'put'),
   },
   '/api/v1/me/prefs/merge': { POST: (r, e, c) => changePrefs(r, e, c, 'merge') },

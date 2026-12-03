@@ -231,8 +231,10 @@ Values:
   registry row, also titles without events such as `MTG`), stored sorted and deduplicated; `[]` = all titles. Absent
   = never set; `null` in a PUT removes it. A PUT carrying it (also `null`) must send `X-SN-User: <the user id from
   /me>`; when the session belongs to another account (or the header is missing) → 409 `{ "error": "account changed" }`
-  and nothing is written, so a stale tab cannot save one account's draft into another. The page keeps it in memory
-  only (never in localStorage).
+  and nothing is written, so a stale tab cannot save one account's draft into another. A `GET /me/prefs` that sends
+  `X-SN-User` gets 409 `account changed` when it names another account than the session's (without the header it
+  answers as before), so the home page never shows one account's setting under another's name. The page keeps it in
+  memory only (never in localStorage).
 - Request bodies at most 64 KB. Invalid values → 400 `{ "error": "<message>" }`; nothing is written.
 
 Merge semantics: `stars` = server ∪ client (server order first, capped at 2,000); `event_filters` and `ask_calendar`
