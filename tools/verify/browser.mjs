@@ -1792,9 +1792,10 @@ if (HAS_EVENTS && RUN('desktop')) {
   const pick = HUBS.find(h => latest && latest.topics.some(t => t.game === h.js.hub.code)) || HUBS[0];
   const code = pick.js.hub.code;
   // a made-up release of the hub's game on --today put in front of the page's DATA (the page the browser gets only, never
-  // dist/), so the cards these checks need exist whatever the built month holds
+  // dist/), installed only right before an API-failure load that needs a card; success checks run on the real data
+  const FIXTURE_NAME = 'Hub fixture release';
   const withFixtureRelease = (page, hub) => page.route(u => u.origin === new URL(BASE).origin && u.pathname === hub.path, async route => {
-    const r = await route.fetch(), fx = { id: 'hubfx1', date: TODAY, game: hub.js.game, name: 'Hub fixture release', pack: '', thumb: '' };
+    const r = await route.fetch(), fx = { id: 'hubfx1', date: TODAY, game: hub.js.game, name: FIXTURE_NAME, pack: '', thumb: '' };
     const html = await r.text(), out = html.replace(/const DATA = \[/, `const DATA = [${JSON.stringify(fx)},`);
     if (out === html) fail(`${hub.path} fixture`, 'DATA not found in the page');
     route.fulfill({ response: r, body: out });
@@ -1911,7 +1912,8 @@ if (HAS_EVENTS && RUN('desktop')) {
     await page.route('**/api/v1/voices', r => r.fulfill({ status: 503, body: 'busy' }));
     await withFixtureRelease(page, pick);
     await page.goto(BASE + pick.path, { waitUntil: 'networkidle' });
-    const st = await page.evaluate(() => ({ tmk: document.querySelectorAll('.tbar,.tlr').length, sec: document.getElementById('hubTopics').hidden, cards: document.querySelectorAll('.pk').length }));
+    const st = await page.evaluate(n => ({ tmk: document.querySelectorAll('.tbar,.tlr').length, sec: document.getElementById('hubTopics').hidden,
+      cards: [...document.querySelectorAll('.pk .n')].filter(e => e.offsetParent && e.textContent === n).length }), FIXTURE_NAME);
     if (st.tmk || !st.sec || !st.cards) fail('hub voices 503', JSON.stringify(st));
     for (const b of bad) fail('hub voices 503', b);
     await ctx.close();
@@ -1937,7 +1939,6 @@ if (HAS_EVENTS && RUN('desktop')) {
       await page.clock.setFixedTime(new Date(`${TODAY}T12:00:00+09:00`));
       page.on('pageerror', e => bad.push(`pageerror: ${e.message}`));
       await page.route('**/api/v1/geo', r => r.fulfill({ json: { region_code: 'JP-13' } }));
-      await withFixtureRelease(page, evHub);
       await page.route('**/api/v1/events/days?*', r => { const u = new URL(r.request().url()); days.push(u.pathname + u.search);
         if (fail500) return r.fulfill({ status: 500, body: 'x' });
         r.fulfill({ json: { days: u.searchParams.get('from').startsWith(ym) ? mdays.map(stubDay) : [] } }); });
@@ -1977,8 +1978,10 @@ if (HAS_EVENTS && RUN('desktop')) {
         if (pk.saved !== 'JP-27' || !pk.loc.includes('大阪府') || pk.loc.includes('推定') || !days.at(-1).endsWith('&pref=JP-27')) fail(where, `pick: ${JSON.stringify(pk)} ${days.at(-1)}`);
         // a failed answer: no counts, releases stay
         fail500 = true;
+        await withFixtureRelease(page, evHub);
         await page.reload({ waitUntil: 'networkidle' });
-        const f = await page.evaluate(() => ({ evc: document.querySelectorAll('.evc,.evag').length, cards: document.querySelectorAll('.pk').length }));
+        const f = await page.evaluate(n => ({ evc: document.querySelectorAll('.evc,.evag').length,
+          cards: [...document.querySelectorAll('.pk .n')].filter(e => e.offsetParent && e.textContent === n).length }), FIXTURE_NAME);
         if (f.evc || !f.cards) fail(where, `after a failed answer ${JSON.stringify(f)}`);
       } catch (e) { fail(where, `interaction: ${e.message.split('\n')[0]}`); }
       for (const b of [...new Set(bad)]) fail(where, b);
