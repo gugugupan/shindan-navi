@@ -101,17 +101,18 @@
     const img=e.target; if(!(img instanceof HTMLImageElement)||!img.dataset.ini) return;
     const s=document.createElement('span'); s.className=img.className+' ini'; s.textContent=img.dataset.ini; img.replaceWith(s);
   },true);
-  // ---- account state. who: the settled identity ({k:'wait'|'user'|'out'|'off'|'error', u}); only settle() and
-  // restart() write it, and show(who) is the only writer of the header controls. ask: the latest identity question; a
-  // /me answer is applied only while it is still the latest (logout, deletion and prefs 401/404 move it too). gen: the
-  // account state the personal prefs belong to; it moves whenever who changes, and every answer of an older gen is
-  // dropped. offSticky: a 404 (login off here) stays 'off' for this page, bfcache included, until the mark comes back.
-  let ask=0, gen=0, who={k:'wait'}, slot={k:'empty'}, offSticky=false, holdUntil=0, lastWrite=0, meP=Promise.resolve(), visAt=-1e9;
+  // ---- account state. A page shows one account (`mine`, once known): another one, logout, deletion or a 401 reload it.
+  // who: the settled identity ({k:'wait'|'user'|'out'|'off'|'error', u}), written only by settle() / restart(); show(who)
+  // alone writes the header. ask: the latest identity question (older /me answers are dropped; logout, deletion and
+  // prefs 401/404 move it too). gen: the account state the personal prefs belong to; older answers are dropped. off
+  // (404: login off here) stays for the page's lifetime, whatever other tabs do with the mark.
+  let ask=0, gen=0, who={k:'wait'}, slot={k:'empty'}, mine=null, gone=false, offSticky=false, holdUntil=0, lastWrite=0, meP=Promise.resolve(), visAt=-1e9;
   const err=k=>Object.assign(new Error(k),{[k]:true});
   const uid=u=>u?String(u.id):String(u);
   function show(w){
     const u=w.u, on=w.k==='wait'||w.k==='out'||!!u;
-    box.hidden=!on; loginBtn.hidden=w.k!=='out'; userBtn.hidden=!(w.k==='wait'||u);
+    // (the account menu, with logout and deletion, only while /me has confirmed the account)
+    box.hidden=!on; loginBtn.hidden=w.k!=='out'; userBtn.hidden=!(w.k==='wait'||u); userBtn.disabled=w.k!=='user';
     $('setBox').hidden=on&&w.k!=='out';
     if($('setBox').hidden&&$('setBtn').getAttribute('aria-expanded')==='true') closeMenus();
     if(!u){ closeMenus(); if(dlg.open) dlg.close(); }
@@ -122,25 +123,28 @@
     $('acctWho').innerHTML=`${face(u,'av')}<span><b>${esc(u.display_name||'')}</b><small>Google アカウントでログイン中</small></span>`;
   }
   // fromMe: the answer of the latest /me; anything else (logout, deletion, prefs 401/404) also drops a /me still on its way
+  function reload(){ if(!gone){ gone=true; ask++; gen++; location.reload(); } }
   function settle(k,u,fromMe){
     if(!fromMe) ask++;
+    if(gone||offSticky) return;
+    if(mine&&(k==='out'||(k==='user'&&uid(u)!==mine))){ reload(); return; }
     if(k==='off') offSticky=true;
     // a failed check keeps the account already known (its avatar, its synced favourites), else none
     u = k==='user' ? u : k==='error' ? window.snUser||null : null;
-    if(who.k===k&&uid(who.u)===uid(u)){ if(k==='user'){ who={k,u}; show(who); } return; }
+    if(who.k===k&&uid(who.u)===uid(u)) return;
     who={k,u}; gen++; slot={k:'empty'}; if(running&&running.kind==='read') running=null;
-    const prev=window.snUser, changed=uid(prev)!==uid(u);
-    window.snUser=u;
-    if(changed) sync.user(u);
+    if(k==='user') mine=uid(u);
+    const prev=window.snUser; window.snUser=u;
+    if(k==='user') sync.user(u); else if(k!=='error') sync.user(null);
     show(who);
-    if(changed) document.dispatchEvent(new CustomEvent('sn:user',{detail:{user:u}}));
+    if(uid(prev)!==uid(u)) document.dispatchEvent(new CustomEvent('sn:user',{detail:{user:u}}));
     emit(); ensure(); pump();
   }
   // resolves once this question's answer arrived and no later one is pending
   function askMe(force){
+    if(gone||offSticky) return meP;
     if(!force){ if(performance.now()-visAt<10e3) return meP; visAt=performance.now(); }
-    if(!hasMark()){ settle(offSticky?'off':'out',null); return meP; }
-    offSticky=false;
+    if(!hasMark()){ settle('out',null); return meP; }
     const id=++ask, p=(async()=>{
       let k='error', u=null;
       try{
@@ -157,7 +161,8 @@
   }
   // a new start for this page (bfcache restore, retry): nothing of the previous state shows until /me answers
   function restart(){
-    if(!hasMark()){ settle(offSticky?'off':'out',null); return; }
+    if(gone||offSticky) return;
+    if(!hasMark()){ settle('out',null); return; }
     ask++; gen++; who={k:'wait'}; slot={k:'empty'}; if(running&&running.kind==='read') running=null;
     show(who); emit(); pump(); askMe(true);
   }
@@ -178,7 +183,7 @@
     return {location:typeof v.location==='string'?v.location:null, games:Array.isArray(v.games)?v.games.filter(c=>typeof c==='string'):[]};
   }
   function enqueue(op){
-    if(op.kind==='read'&&queue.some(o=>o.kind==='read'&&o.gen===op.gen)) return;
+    if(op.kind==='read'&&!op.after&&queue.some(o=>o.kind==='read'&&o.gen===op.gen)) return;
     queue.push(op); pump();
   }
   const read=()=>{ if(who.k==='user') enqueue({kind:'read',gen,id:uid(who.u)}); };
@@ -201,21 +206,23 @@
     done(op,r,j);
     pump();
   }
+  // a read's `after`: a save with an unknown outcome (5xx, network), answered once this read tells what the account holds
   function done(op,r,j){
-    if(op.gen!==gen){ if(op.kind==='put') op.reject(err('stale')); return; }
+    const save=op.kind==='put'?op:null, after=op.after;
+    if(op.gen!==gen){ if(save||after) (save||after).reject(err('stale')); return; }
     const st=r?r.status:0;
-    if(j){ slot={k:'ok', pc:normPC(j.prefs&&j.prefs.personal_calendar)}; emit(); if(op.kind==='put') op.resolve(get()); return; }
-    if(st===401||st===404){ clearMark(); settle(st===401?'out':'off',null); if(op.kind==='put') op.reject(err('changed')); return; }
+    if(j){ slot={k:'ok', pc:normPC(j.prefs&&j.prefs.personal_calendar)}; emit(); if(save) save.resolve(get()); if(after) after.reject(err('unknown')); return; }
+    if(st===401||st===404){ clearMark(); settle(st===401?'out':'off',null); if(save) save.reject(err('changed')); if(after) after.reject(err('stale')); return; }
     if(st===409){
       // the session is another account's: ask who it is (the same one again: the read failed)
       askMe(true).then(()=>{ if(op.gen===gen&&slot.k==='empty'){ slot={k:'error'}; emit(); } });
-      if(op.kind==='put') op.reject(err('changed'));
+      if(save) save.reject(err('changed')); if(after) after.reject(err('stale'));
       return;
     }
-    if(op.kind==='read'){ if(slot.k==='empty'){ slot={k:'error'}; emit(); } return; }
-    if(st===429){ holdUntil=Date.now()+60e3; op.reject(err('busy')); return; }
-    // 5xx / network: maybe written; what the account holds is read again
-    read(); op.reject(err('unknown'));
+    if(!save){ if(slot.k==='empty'||after){ slot={k:'error'}; emit(); } if(after) after.reject(Object.assign(err('unknown'),{unread:true})); return; }
+    if(st===429){ holdUntil=Date.now()+60e3; save.reject(err('busy')); return; }
+    // 5xx / network: maybe written; what the account holds is read again before the save answers
+    enqueue({kind:'read',gen,id:save.id,after:save});
   }
 
   // ---- synced preferences. localStorage stays the source the pages read (and the whole story when logged out);
@@ -260,7 +267,7 @@
       document.dispatchEvent(new CustomEvent('sn:prefs'));
       if(Object.keys(d).length) schedule(0);
     }
-    let me=null, ready=false, busy=false, timer=0, lastRead=0;
+    let me=null, ready=false, loading=false, busy=false, timer=0, lastRead=0;
     // false: stop syncing (logged out / login off here: only when the request still belongs to the current gen); keep local data
     function check(r,g){
       if(r.status===401||r.status===404){ if(g===gen){ clearMark(); settle(r.status===401?'out':'off',null); } return false; }
@@ -319,9 +326,10 @@
     return {
       // another account or none (login, logout, 401, deletion)
       user(u){
-        if(uid(u)===uid(me)||(!u&&!me)) return;
-        me=u||null; ready=false; clearTimeout(timer); timer=0;
-        if(me){ const id=String(me.id); load(me,id,ls.get(K.user,null),ls.get(K.base,null)).catch(()=>{}); }
+        if(!u){ me=null; ready=false; clearTimeout(timer); timer=0; return; }
+        if(me&&uid(me)===uid(u)&&(ready||loading)) return;
+        me=u; ready=false; loading=true;
+        load(me,String(me.id),ls.get(K.user,null),ls.get(K.base,null)).catch(()=>{}).finally(()=>{ loading=false; });
       },
       refresh, flush,
       leave(){ if(timer) flush(true); },
@@ -342,7 +350,8 @@
   // out), 'off' (login unavailable here), 'none' (logged in, no マイカレンダー), 'set'; get(): the setting while 'set'.
   // save(v) PUTs it (null resets) and resolves with the saved value; it rejects with err.busy (429) or err.changed
   // (another account, or not sent) when nothing was saved, err.unknown / err.stale when it may have been (5xx, network;
-  // the account changed meanwhile): a read follows. fresh() resolves with the setting only after /me names the same
+  // the account changed meanwhile): err.unknown comes after a read of the account (err.unread: that read failed too, and
+  // the state is 'error'). fresh() resolves with the setting only after /me names the same
   // account again (another window may have logged out or switched accounts since), else null; the other pages apply
   // it only through fresh().
   window.snPersonal={
@@ -371,16 +380,20 @@
     try{
       const r=await send('POST','/auth/logout');
       if(!r.ok && r.status!==401) throw new Error(r.status);
-      clearMark(); settle('out',null); track('logout');
+      track('logout'); clearMark(); settle('out',null);
     }catch(e){ msg.textContent='ログアウトできませんでした。時間をおいてもう一度お試しください。'; if(!dlg.open) openDlg(); }
   }
   async function del(){
     msg.textContent='';
+    // only for the account this page shows: /me must name it again first (another one reloads the page)
+    await askMe(true);
+    if(gone) return;
+    if(who.k!=='user'||uid(who.u)!==mine){ msg.textContent='アカウントを確認できませんでした。時間をおいてもう一度お試しください。'; return; }
     try{
       const r=await send('DELETE','/me');
       if(r.status===429) throw new Error('busy');
       if(!r.ok && r.status!==401) throw new Error(r.status);
-      sync.forget(); clearMark(); settle('out',null); track('delete_account');
+      track('delete_account'); sync.forget(); clearMark(); settle('out',null);
     }catch(e){ msg.textContent=e.message==='busy'?'混み合っています。1 分ほどおいてもう一度お試しください。':'アカウントを削除できませんでした。時間をおいてもう一度お試しください。'; }
   }
   function openDlg(){

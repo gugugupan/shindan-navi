@@ -681,7 +681,7 @@ async function saveAcct(reset){
     saving=false; delArm=false;
     if(e&&e.changed){ closeSet(); status('アカウントが切り替わったため、保存しませんでした'); return; }
     // 5xx / network, or the account state moved meanwhile: it may have been written; the account is read again
-    const maybe = e&&(e.unknown||e.stale), MAYBE='保存できたか確認できませんでした。表示中の内容がアカウントの設定です。';
+    const maybe = e&&(e.unknown||e.stale), MAYBE = e&&e.unread ? '保存できたか確認できませんでした。再読み込みして確かめてください。' : '保存できたか確認できませんでした。表示中の内容がアカウントの設定です。';
     const t = e&&e.busy ? '混み合っています。1 分ほどおいて、もう一度保存してください。' : maybe ? MAYBE : '保存できませんでした。通信状況を確認して、もう一度保存してください。';
     // the pressed button was disabled while saving: focus goes back to it with the message
     if(mine()){ $('hsMsg').textContent=t; renderSetDlg(); $(reset?'hsReset':'hsOk').focus(); } else { if($('hsDlg').open) renderSetDlg(); status(maybe ? MAYBE : '保存できませんでした'); }

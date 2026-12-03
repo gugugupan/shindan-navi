@@ -2520,7 +2520,7 @@ if (HAS_EVENTS) {
 // いま話題 keeps to the liked games; nothing personal reaches localStorage, page URLs or analytics. A double click / tap
 // or a held Enter never deletes it.
 const HAS_LOGIN = fs.existsSync(path.join(DIST, 'index.html')) && fs.readFileSync(path.join(DIST, 'index.html'), 'utf8').includes('id="userBox"');
-if (ONLY === 'personal' && !HAS_LOGIN) console.log('  マイカレンダー skipped: not a LOGIN_ENABLED build (nothing checked)');
+if (ONLY === 'personal' && !HAS_LOGIN) console.log('  マイカレンダー SKIPPED: not a LOGIN_ENABLED build, 0 checks ran');
 if (HAS_LOGIN) {
   const REG = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/games.json'), 'utf8'));
   const CHIP = Object.fromEntries(REG.map(g => [g.code, g.chip]));
@@ -2594,7 +2594,7 @@ if (HAS_LOGIN) {
           await gate(s, 'deliver', 'me');
           if (st) return await answer(route, st, { error: 'x' });
           return await (who ? route.fulfill({ json: { user: { id: who, display_name: `User ${who}`, avatar_url: null, plan: 'free' } } }) : route.fulfill({ status: 401, json: { error: 'unauthenticated' } }));
-        } finally { s.inflight--; }
+        } catch (e) { /* the page reloaded meanwhile: the answer has nowhere to go */ } finally { s.inflight--; }
       }
       if (p === '/api/v1/me' && req.method() === 'DELETE') { delete s.accts[s.who]; s.who = null; return route.fulfill({ status: 204, body: '' }); }
       if (p === '/api/v1/auth/logout') { s.who = null; return route.fulfill({ status: 204, body: '' }); }
@@ -2615,14 +2615,16 @@ if (HAS_LOGIN) {
             if ('personal_calendar' in b && named !== who) return await route.fulfill({ status: 409, json: { error: 'account changed' } });
             if (s.putDelay) await sleep(s.putDelay);
             await gate(s, 'commit', 'put', named);
-            if (s.put !== 200) return await answer(route, s.put, { error: 'x' });
+            if (s.put !== 200 && s.put !== 'lost') return await answer(route, s.put, { error: 'x' });
             if ('personal_calendar' in b) { if (b.personal_calendar === null) delete acct.prefs.personal_calendar; else acct.prefs.personal_calendar = { location: b.personal_calendar.location, games: [...new Set(b.personal_calendar.games)].sort() }; }
+            // 'lost': written, but the answer never arrives intact
+            if (s.put === 'lost') return await answer(route, 503, { error: 'x' });
           } else await gate(s, 'snapshot', kind, named);
           const body = JSON.parse(JSON.stringify({ prefs: acct.prefs, updated_at: {} }));
           if (personal && s.prefsDelay) { const d = s.prefsDelay; s.prefsDelay = 0; await sleep(d); }
           await gate(s, 'deliver', kind, named);
           return await route.fulfill({ json: body });
-        } finally { s.inflight--; }
+        } catch (e) { /* the page reloaded meanwhile */ } finally { s.inflight--; }
       }
       if (p.endsWith('/events/meta')) return route.fulfill({ json: { games: [], types: [], prefectures: [] } });
       const games = u.searchParams.get('game') ? u.searchParams.get('game').split(',') : null, mine = evs.filter(e => !games || games.includes(e.game_code));
@@ -2742,11 +2744,12 @@ if (HAS_LOGIN) {
       await page.locator('#hsBtn').click(); await page.locator('#hsOk').click();
       if (s.puts.length || (await dlg()).open) fail(where, `unchanged save wrote ${JSON.stringify(s.puts)}`);
 
-      // logout: the local view at once
+      // logout: the page reloads logged out (a page shows one account), the local view
       const lo = s.log.length;
+      await page.evaluate(() => { window.__same = 1; });
       await page.locator('#userBtn').click();
       await page.locator('#userPop [data-acct="logout"]').click();
-      await page.waitForFunction(() => document.getElementById('hsM').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'logout kept the personal view'));
+      await page.waitForFunction(() => !window.__same && document.readyState === 'complete' && document.getElementById('hsM').hidden, null, { timeout: 8000 }).catch(() => fail(where, 'logout did not reload into the local view'));
       await settle(page);
       v = await view(page);
       const lreq = evReqs(s, lo);
@@ -2821,8 +2824,9 @@ if (HAS_LOGIN) {
     ['stale tab (pageshow)', { who: 'uA' }, async (where, page, s) => {
       await page.locator('#hsBtn').click();
       await page.locator('#hsTitles [data-t="WS"]').click();
-      s.who = 'uB';
+      s.who = 'uB'; await tag(page);
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      await reloaded(where, page);
       await page.waitForFunction(() => document.getElementById('hsBtn').textContent.includes('オンライン'), null, { timeout: 5000 }).catch(() => {});
       const v = await view(page);
       if (await page.locator('#hsDlg').evaluate(d => d.open) || !v.pill.includes('オンライン') || v.pill.includes('大阪府')) fail(where, `after pageshow: dialog open or pill "${v.pill}"`);
@@ -2832,8 +2836,9 @@ if (HAS_LOGIN) {
     ['stale tab (save)', { who: 'uA' }, async (where, page, s) => {
       await page.locator('#hsBtn').click();
       await page.locator('#hsTitles [data-t="WS"]').click();
-      s.who = 'uB';
+      s.who = 'uB'; await tag(page);
       await page.locator('#hsOk').click();
+      await reloaded(where, page);
       await page.waitForFunction(() => document.getElementById('hsBtn').textContent.includes('オンライン'), null, { timeout: 5000 }).catch(() => {});
       const v = await view(page);
       if (JSON.stringify(s.accts.uB.prefs.personal_calendar) !== JSON.stringify({ location: 'online', games: ['DM', 'WS'] })) fail(where, `the other account was written ${JSON.stringify(s.accts.uB.prefs)}`);
@@ -2986,8 +2991,10 @@ if (HAS_LOGIN) {
       await page.locator('#userBtn').click();
       await page.locator('#userPop [data-acct="settings"]').click();
       await page.locator('#acctDelOk').check();
+      await tag(page);
       await page.locator('[data-acct="delete-confirm"]').click();
-      await page.waitForFunction(() => document.getElementById('hsM').hidden, null, { timeout: 5000 }).catch(() => fail(where, 'deletion kept the personal view'));
+      await reloaded(where, page);
+      if (s.accts.uA || !(await page.locator('#hsM').isHidden())) fail(where, 'not deleted, or the personal view stayed');
     }],
   ];
   // Account state under failures and races (src/corner.html: one identity writer, one prefs request at a time). Each
@@ -3003,6 +3010,11 @@ if (HAS_LOGIN) {
     const h = id => document.getElementById(id).hidden, b = document.getElementById('userBtn');
     return (h('userBox') ? 'hidden' : !h('loginBtn') ? 'login' : h('userBtn') ? 'none' : b.querySelector('.av.ini:empty') ? 'wait' : 'avatar') + (h('setBox') ? '' : '+set');
   });
+  // a page shows one account: another one (or logout, deletion, a 401) reloads it. tag() marks the page; reloaded()
+  // waits for a new page that has settled
+  const tag = page => page.evaluate(() => { window.__same = 1; });
+  const reloaded = (where, page) => page.waitForFunction(() => !window.__same && document.readyState === 'complete' && window.snPersonal && window.snPersonal.state() !== 'wait', null, { timeout: 8000 })
+    .catch(() => fail(where, 'the page did not reload'));
   const pGets = (s, from = 0) => s.log.slice(from).filter(l => l.startsWith('GET /api/v1/me/prefs') && l.includes('x-sn-user=')).length;
   const pPuts = (s, from = 0) => s.log.slice(from).filter(l => l.startsWith('PUT /api/v1/me/prefs')).length;
   const meReqs = (s, from = 0) => s.log.slice(from).filter(l => l === 'GET /api/v1/me').length;
@@ -3057,6 +3069,10 @@ if (HAS_LOGIN) {
       const n = meReqs(s);
       await restore(page); await page.waitForTimeout(300);
       if (meReqs(s) !== n) fail(where, '/me asked again after the restore');
+      // another tab logs in: this page stays off until it is reloaded
+      await page.context().addCookies([{ name: '__Host-sn_user', value: '1', domain: '127.0.0.1', path: '/', secure: true, sameSite: 'Lax' }]);
+      await vis(page); await restore(page); await page.waitForTimeout(300);
+      if (meReqs(s) !== n) fail(where, '/me asked again after the mark came back');
       await page.locator('#hsBtn').click();
       if (await page.locator('#hsLogin').isVisible()) fail(where, 'login offered while login is off');
       await page.keyboard.press('Escape');
@@ -3095,8 +3111,9 @@ if (HAS_LOGIN) {
     // H6: /me 503, then the session is gone: the retry logs out
     ['503 then 401', { who: 'uA' }, async (where, page, s) => {
       s.meStatus = 503; await vis(page); await toState(where, page, 'error');
-      s.meStatus = 0; s.who = null;
+      s.meStatus = 0; s.who = null; await tag(page);
       await page.evaluate(() => window.snPersonal.retry());
+      await reloaded(where, page);
       await toState(where, page, 'out');
       await page.locator('#hsBtn').click();
       if (!(await page.locator('#hsLogin').isVisible())) fail(where, 'no login link after the retry');
@@ -3117,26 +3134,27 @@ if (HAS_LOGIN) {
       if (await page.evaluate(() => window.__snp.length) !== n) fail(where, 'the old read changed the view');
       await final(where, page, s, { state: 'set', get: PC_A, mine: true, pill: '大阪府' });
     }],
-    // H8: the account switches while a save is held: B's view after it, nothing of B written, the save's outcome unknown
+    // H8: the account switches while a save is held: the page reloads into B's view; nothing of B written
     ['switch during save', { who: 'uA' }, async (where, page, s) => {
       await pressWS(page);
       const gc = arm(s, 'commit', 'put');
       await page.locator('#hsOk').click(); await gc.arrived;
-      s.who = 'uB'; await vis(page);
-      await page.waitForFunction(() => window.snUser && window.snUser.id === 'uB', null, { timeout: 5000 }).catch(() => fail(where, 'B never known'));
-      if ((await view(page)).pill.includes('大阪府')) fail(where, 'A\'s view under B');
+      s.who = 'uB'; await tag(page); await vis(page);
+      await reloaded(where, page);
       gc.release();
       await toState(where, page, 'set');
-      await final(where, page, s, { state: 'set', get: PC_B, pill: 'オンライン', server: { uB: PC_B }, saved: MAYBE, user: 'uB' });
+      await final(where, page, s, { state: 'set', get: PC_B, pill: 'オンライン', server: { uA: PC_AW, uB: PC_B }, saved: '', user: 'uB' });
     }],
     // H9: a /me that named A is held; logout completes; its answer comes after: still logged out
     ['logout with /me held', { who: 'uA' }, async (where, page, s) => {
       const gm = arm(s, 'deliver', 'me');
       await vis(page); await gm.arrived;
+      await tag(page);
       await page.locator('#userBtn').click();
       await page.locator('#userPop [data-acct="logout"]').click();
+      await reloaded(where, page);
       await toState(where, page, 'out');
-      // (an applied stale answer heals itself: its read gets 401; the sn:user it sent shows it)
+      // (the old page is gone; this one asked nothing and must stay logged out)
       const n = await page.evaluate(() => window.__users.length);
       gm.release(); await page.waitForTimeout(400);
       const back = (await page.evaluate(() => window.__users)).slice(n);
@@ -3149,7 +3167,8 @@ if (HAS_LOGIN) {
       const gs = arm(s, 'snapshot', 'get:uA');
       await vis(page); await gs.arrived;
       s.accts.uA.prefs.personal_calendar = { location: 'JP-40', games: ['WS'] };
-      s.who = 'uB'; await restore(page);
+      s.who = 'uB'; await tag(page); await restore(page);
+      await reloaded(where, page);
       await toState(where, page, 'set');
       gs.release(); await page.waitForTimeout(400);
       await final(where, page, s, { state: 'set', get: PC_B, pill: 'オンライン', user: 'uB' });
@@ -3158,13 +3177,13 @@ if (HAS_LOGIN) {
     ['reversed /me answers', { who: 'uA' }, async (where, page, s) => {
       const gm = arm(s, 'deliver', 'me');
       s.who = 'uB'; await vis(page); await gm.arrived;
-      s.who = 'uA'; await restore(page);
+      s.who = 'uA'; await tag(page); await restore(page);
       await toState(where, page, 'set');
       // (an applied older answer heals itself: B's read gets 409 and /me names A again; the sn:user it sent shows it)
       const n = await page.evaluate(() => window.__users.length);
       gm.release(); await page.waitForTimeout(400);
       const back = (await page.evaluate(() => window.__users)).slice(n);
-      if (back.length) fail(where, `the older answer was applied: sn:user ${JSON.stringify(back)}`);
+      if (back.length || !(await page.evaluate(() => window.__same))) fail(where, `the older answer was applied: sn:user ${JSON.stringify(back)}, reloaded`);
       await final(where, page, s, { state: 'set', get: PC_A, pill: '大阪府', user: 'uA' });
     }],
     // H12: a save pressed while a read runs waits for it, then its answer is final
@@ -3198,7 +3217,8 @@ if (HAS_LOGIN) {
       await later(page, 1);
       const gm = arm(s, 'deliver', 'me');
       await vis(page); await gm.arrived;
-      s.who = 'uB'; gm.release();
+      s.who = 'uB'; await tag(page); gm.release();
+      await reloaded(where, page);
       await page.waitForFunction(() => window.snUser && window.snUser.id === 'uB' && window.snPersonal.state() === 'set', null, { timeout: 5000 }).catch(() => fail(where, 'B never shown'));
       const mixed = (await page.evaluate(() => window.__snp)).filter(x => x.u === 'uA' && x.pc && x.pc.location === 'online');
       if (mixed.length) fail(where, `B's setting shown under A ${JSON.stringify(mixed)}`);
@@ -3217,6 +3237,22 @@ if (HAS_LOGIN) {
       if (put < 0 || !after.slice(put + 1).some(l => l.startsWith('GET /api/v1/me/prefs x-sn-user=uA'))) fail(where, `no read after the save ${JSON.stringify(after)}`);
       await page.keyboard.press('Escape');
       await final(where, page, s, { state: 'set', get: PC_A, pill: '大阪府', server: { uA: PC_A } });
+    }],
+    // H17: the save is written but its answer is lost, and the read after it fails too: the setting is not claimed
+    // (error, a retry that reads again), then the written value
+    ['lost save', { who: 'uA' }, async (where, page, s) => {
+      await pressWS(page); s.put = 'lost'; s.prefsStatus = 503;
+      await page.locator('#hsOk').click();
+      await toState(where, page, 'error');
+      await page.waitForFunction(() => document.getElementById('hsSaved').textContent, null, { timeout: 5000 }).catch(() => {});
+      const t = await page.locator('#hsSaved').textContent();
+      if (!t.includes('再読み込み')) fail(where, `message "${t}"`);
+      if ((await view(page)).mine) fail(where, 'the setting from before the save is still shown');
+      s.put = 200; s.prefsStatus = 0;
+      await page.locator('#hsBtn').click(); await page.locator('#hsRetry').click();
+      await toState(where, page, 'set');
+      await page.keyboard.press('Escape');
+      await final(where, page, s, { state: 'set', get: PC_AW, pill: CHIP_WS, server: { uA: PC_AW } });
     }],
   ];
   // H14: restored from the back/forward cache after the session became B's: while /me is held nothing of A shows (no
@@ -3238,7 +3274,8 @@ if (HAS_LOGIN) {
     const w = await page.evaluate(() => ({ st: window.snPersonal.state(), mine: !document.getElementById('hsM').hidden, dlg: document.getElementById('hsDlg').open }));
     const h = await header(page);
     if (w.st !== 'wait' || w.mine || w.dlg || h !== 'wait') fail(where, `while /me is held ${JSON.stringify({ ...w, header: h })}`);
-    gi.release();
+    await tag(page); gi.release();
+    await reloaded(where, page);
     await toState(where, page, 'set');
     await final(where, page, s, { state: 'set', get: PC_B, pill: 'オンライン', user: 'uB', header: 'avatar', server: { uA: PC_A, uB: PC_B } });
   }]);
@@ -3385,20 +3422,23 @@ if (HAS_LOGIN) {
         await btnShown(where, page);
         await page.waitForTimeout(300);
         const v0 = await pg(page);
-        s.who = null;
+        s.who = null; await page.evaluate(() => { window.__same = 1; });
         await press(page, 'desktop');
-        await page.waitForTimeout(600);
+        // (logged out since: the page reloads)
+        await page.waitForFunction(() => !window.__same && document.readyState === 'complete' && window.snUser === null, null, { timeout: 8000 }).catch(() => fail(where, 'no reload after the logout was found'));
+        await page.waitForTimeout(300);
         const v = await pg(page), keys = ['tcg.ev.filters', 'tcg.voices', 'tcg.sel'];
         if (v.url !== v0.url || keys.some(k => v.ls[k] !== v0.ls[k]) || JSON.stringify(v.pressed) !== JSON.stringify(v0.pressed) || v.loc.includes('大阪府'))
           fail(where, `the previous account's setting was applied ${v.url} ${JSON.stringify(v.pressed)} "${v.loc}"`);
-        if (v.gt.length !== v0.gt.length) fail(where, `analytics after the press ${JSON.stringify(v.gt.slice(v0.gt.length))}`);
+        if (v.gt.filter(a => /filter/.test(a[1])).length > v0.gt.filter(a => /filter/.test(a[1])).length) fail(where, `filter analytics after the press ${JSON.stringify(v.gt)}`);
         if (shown(v)) fail(where, 'button still shown after the account was found logged out');
       });
     }
     // nothing applied: address bar, saved filters (keys: those another account's sync leaves alone), chips, location
     // and analytics as before the press
     const unchanged = (where, v0, v, keys = ['tcg.ev.filters', 'tcg.voices', 'tcg.sel']) => {
-      if (v.url !== v0.url || keys.some(k => v.ls[k] !== v0.ls[k]) || JSON.stringify(v.pressed) !== JSON.stringify(v0.pressed) || v.loc.includes('大阪府') || v.gt.length !== v0.gt.length)
+      const applied = gt => gt.filter(a => /filter/.test(a[1])).length;
+      if (v.url !== v0.url || keys.some(k => v.ls[k] !== v0.ls[k]) || JSON.stringify(v.pressed) !== JSON.stringify(v0.pressed) || v.loc.includes('大阪府') || applied(v.gt) > applied(v0.gt))
         fail(where, `applied ${v.url} ${JSON.stringify(v.pressed)} "${v.loc}" ${JSON.stringify(keys.map(k => v.ls[k]))}`);
     };
     // P1 / P2: the press finds login off here (404: 'off' for this page, a restore included, no login link) or /me
@@ -3441,8 +3481,8 @@ if (HAS_LOGIN) {
       await page.waitForTimeout(300);
       const v0 = await pg(page), gm = arm(s, 'deliver', 'me');
       await page.locator('#myBtn').click(); await gm.arrived;
-      s.who = 'uB'; await restore(page);
-      await page.waitForFunction(() => window.snUser && window.snUser.id === 'uB' && window.snPersonal.state() === 'set', null, { timeout: 5000 }).catch(() => fail(where, 'B never shown'));
+      s.who = 'uB'; await page.evaluate(() => { window.__same = 1; }); await restore(page);
+      await page.waitForFunction(() => !window.__same && window.snUser && window.snUser.id === 'uB' && window.snPersonal.state() === 'set', null, { timeout: 8000 }).catch(() => fail(where, 'no reload into B'));
       gm.release();
       await page.waitForFunction(() => !document.getElementById('myBtn').disabled, null, { timeout: 5000 });
       await page.waitForTimeout(400);
@@ -3483,5 +3523,7 @@ if (HAS_LOGIN) {
 await browser.close();
 server.close();
 for (const f of fails) console.log('FAIL', f);
-console.log('RESULT', fails.length ? 'FAIL' : 'PASS', `(${fails.length} fail) ${scope()} screenshots: ${OUT}`);
+// nothing checked is not a pass: --only personal on a build without login says SKIPPED
+const skipped = ONLY === 'personal' && !HAS_LOGIN;
+console.log('RESULT', fails.length ? 'FAIL' : skipped ? 'SKIPPED' : 'PASS', `(${fails.length} fail${skipped ? '; 0 checks ran' : ''}) ${scope()} screenshots: ${OUT}`);
 process.exit(fails.length ? 1 : 0);
